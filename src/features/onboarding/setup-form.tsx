@@ -2,36 +2,32 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import {
-  Button,
-  ErrorSummary,
-  Status,
-  TextField,
-} from "@/components/ui/primitives";
 import { DEFAULT_ACCOUNT_CHOICES, type CurrencyOption } from "./service";
+
+const LABELS = {
+  defaultAsset: "The account you pay from",
+  savingAsset: "Savings account",
+  cashWalletAsset: "Cash",
+} as const;
 
 export function SetupForm({
   currencies,
-  backendPublicUrl,
 }: {
   currencies: readonly CurrencyOption[];
-  backendPublicUrl: string | null;
 }) {
   const router = useRouter();
   const preferred =
-    currencies.find((currency) => currency.code === "EUR") ??
-    currencies.find((currency) => currency.code === "USD") ??
-    currencies[0];
+    currencies.find((currency) => currency.code === "EUR") ?? currencies[0];
   const [currencyCode, setCurrencyCode] = useState(preferred?.code ?? "");
   const [names, setNames] = useState<string[]>(
     DEFAULT_ACCOUNT_CHOICES.map((choice) => choice.name),
   );
-  const [errors, setErrors] = useState<{ id: string; message: string }[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setErrors([]);
+    setError(null);
     setWorking(true);
     try {
       const response = await fetch("/api/onboarding", {
@@ -45,53 +41,27 @@ export function SetupForm({
           })),
         }),
       });
-      const payload = (await response.json()) as { error?: string };
-      if (!response.ok) {
-        setErrors([
-          { id: "setup-summary", message: payload.error ?? "Setup failed." },
-        ]);
+      if (response.ok) {
+        router.push("/");
+        router.refresh();
         return;
       }
-      router.push("/");
-      router.refresh();
+      const payload = (await response.json()) as { error?: string };
+      setError(payload.error ?? "The accounts could not be created.");
     } catch {
-      setErrors([
-        {
-          id: "setup-summary",
-          message: "The frontend could not reach its setup handler.",
-        },
-      ]);
-    } finally {
-      setWorking(false);
+      setError(
+        "The server could not be reached. Try again: accounts that already exist are not added twice.",
+      );
     }
-  }
-
-  if (currencies.length === 0) {
-    return (
-      <div className="panel">
-        <h2>No currencies are available</h2>
-        <p>
-          Firefly did not return any transaction currencies. Finish the native
-          backend first-run step, then reload this page.
-        </p>
-        {backendPublicUrl ? (
-          <a className="text-link" href={backendPublicUrl}>
-            Open the native Firefly interface
-          </a>
-        ) : null}
-      </div>
-    );
+    setWorking(false);
   }
 
   return (
-    <form className="form-stack" onSubmit={submit} id="setup-summary">
-      <ErrorSummary errors={errors} />
-      <div className="field-group">
-        <label className="field-label" htmlFor="setup-currency">
-          Primary currency
-        </label>
+    <form className="k-form" onSubmit={submit}>
+      <div className="k-field">
+        <label htmlFor="setup-currency">Main currency</label>
         <select
-          className="select"
+          className="k-input"
           id="setup-currency"
           value={currencyCode}
           onChange={(event) => setCurrencyCode(event.target.value)}
@@ -102,46 +72,42 @@ export function SetupForm({
             </option>
           ))}
         </select>
-        <p className="muted-note">
-          This enables the currency for your administration and sets it as the
-          primary currency. Existing enabled currencies are not disabled.
-        </p>
       </div>
-
       {DEFAULT_ACCOUNT_CHOICES.map((choice, index) => (
-        <TextField
-          key={choice.role}
-          id={`setup-account-${choice.role}`}
-          label={
-            choice.role === "defaultAsset"
-              ? "Everyday account name"
-              : choice.role === "savingAsset"
-                ? "Savings account name"
-                : "Cash wallet name"
-          }
-          value={names[index]}
-          onChange={(event) => {
-            const next = [...names];
-            next[index] = event.target.value;
-            setNames(next);
-          }}
-          required
-          hint="An asset account with a zero opening balance. Rename it now or later."
-        />
+        <div className="k-field" key={choice.role}>
+          <label htmlFor={`setup-${choice.role}`}>{LABELS[choice.role]}</label>
+          <input
+            className="k-input"
+            id={`setup-${choice.role}`}
+            value={names[index]}
+            required
+            onChange={(event) =>
+              setNames(
+                names.map((name, position) =>
+                  position === index ? event.target.value : name,
+                ),
+              )
+            }
+          />
+        </div>
       ))}
-
-      <p className="muted-note">
-        Setup creates three asset accounts and dashboard defaults through
-        existing Firefly API operations. If it is interrupted, reloading and
-        submitting again skips accounts that already exist. Firefly cannot
-        execute bank payments; these are bookkeeping accounts you manage.
+      <p className="k-hint">
+        They start at zero. Open an account afterwards to enter what is on it
+        now.
       </p>
-
-      <div className="button-row">
-        <Button type="submit" disabled={working}>
-          {working ? "Creating accounts..." : "Create starting accounts"}
-        </Button>
-        <Status kind="neutral">Uses the official Firefly III 6.7.9 API</Status>
+      {error ? (
+        <p className="k-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="k-actions">
+        <button
+          className="k-btn k-btn--primary"
+          type="submit"
+          disabled={working}
+        >
+          {working ? "Creating…" : "Create accounts"}
+        </button>
       </div>
     </form>
   );

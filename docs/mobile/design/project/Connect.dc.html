@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>First start</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#6ee0a1}a:hover{color:#f3f7f5}
+</style>
+</helmet>
+<div style="position: relative; width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; background: #0b110e; color: #f3f7f5; font-family: Urbanist, system-ui, sans-serif; font-size: 15px; line-height: 1.35; font-variant-numeric: tabular-nums; padding: 44px 18px 20px">
+<div style="display: flex; flex-direction: column; gap: 14px; "><div style="width: 64px; height: 64px; border-radius: 21px; background: #6ee0a1; color: #07140d; display: flex; align-items: center; justify-content: center; margin: 40px 0 6px"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M4 7h15a1 1 0 0 1 1 1v11H5a1 1 0 0 1-1-1zM4 7l11-3v3M16 13h1"></path></svg></div><h1 style="margin: 0; font-size: 34px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 700">Connect to your Firefly</h1><div style="font-size: 17px; color: #a3b5ac; line-height: 1.45; margin-bottom: 10px">Your money data stays on your own server. The app talks to nothing else.</div><div style="display: flex; flex-direction: column; gap: 6px"><label for="server" style="font-size: 15px; font-weight: 600">Address</label><input id="server" type="text" value="https://firefly.example.com" style="font: inherit; font-size: 16px; height: 52px; box-sizing: border-box; padding: 0 16px; border-radius: 15px; border: 1px solid #2a3731; background: #151d19; color: #f3f7f5"></div><button type="button" style="font: inherit; color: inherit; border: 0; background: none; padding: 0; min-height: 44px; min-width: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 54px; border-radius: 17px; background: #6ee0a1; color: #07140d; font-size: 17px; font-weight: 700; margin-top: 6px">Sign in with the browser</button><button type="button" style="font: inherit; color: inherit; border: 0; background: none; padding: 0; min-height: 44px; min-width: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 50px; border-radius: 16px; background: #1e2923; font-size: 16px; font-weight: 600; ">Use an access token instead</button><div style="display: flex; align-items: center; gap: 12px; align-items: flex-start; margin-top: 14px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#6ee0a1" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"></path></svg><div style="font-size: 15px; color: #a3b5ac; ">Your sign-in is kept in the phone’s secure storage and can be removed at any time.</div></div></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

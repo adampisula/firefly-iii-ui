@@ -1,66 +1,61 @@
-import Link from "next/link";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { loadEditorOptions } from "@/features/transactions/service";
-import { TransactionForm } from "@/features/transactions/transaction-form";
-import { ErrorState } from "@/components/shell/states";
+import type { Metadata } from "next";
+import { PageHead } from "@/components/kit/page";
+import {
+  draftFromGroup,
+  startDraft,
+  type EntryType,
+} from "@/features/entry/draft";
+import { EntryPage } from "@/features/entry/entry-page";
+import { loadEntryOptions } from "@/features/entry/server";
+import { getTransactionGroup } from "@/features/transactions/service";
+import { one, openPage, settle, type SearchParams } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "New transaction" };
 
-export default async function NewTransactionPage() {
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context) {
-    return (
-      <ErrorState level={1} title="Connect to create transactions">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  }
-  if (context.compatibility.status !== "verified") {
-    return (
-      <ErrorState level={1} title="Transaction creation is blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  }
-
-  let options;
-  try {
-    options = await loadEditorOptions(context.client);
-  } catch {
-    return (
-      <ErrorState level={1} title="Transaction options could not be loaded">
-        <p>Firefly did not return accounts, currencies or classifications.</p>
-      </ErrorState>
-    );
-  }
-  if (options.currencies.length === 0) {
-    return (
-      <ErrorState level={1} title="No currencies available">
-        <p>
-          Complete the native backend first-run step before creating
-          transactions.
-        </p>
-      </ErrorState>
-    );
-  }
-
+export default async function NewTransactionPage({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
+  const { client } = await openPage();
+  const params = await searchParams;
+  const copy = one(params.copy) ?? "";
+  const type = one(params.type) ?? "";
+  const [options, source] = await Promise.all([
+    loadEntryOptions(client),
+    /^\d+$/.test(copy) ? settle(getTransactionGroup(client, copy), null) : null,
+  ]);
+  const original = source ? draftFromGroup(source) : null;
+  const initial = original
+    ? {
+        ...original,
+        groupId: undefined,
+        date: options.today,
+        rows: original.rows.map((row) => ({ ...row, journalId: undefined })),
+      }
+    : startDraft(options, {
+        type: ["withdrawal", "deposit", "transfer"].includes(type)
+          ? (type as EntryType)
+          : undefined,
+        accountId: one(params.account),
+      });
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">New transaction</p>
-        <h1>Create a transaction</h1>
-        <p className="lede">
-          Positive amounts with an explicit type and account direction. Splits
-          stay in one group and keep distinct journal identities after saving.
-        </p>
-        <TransactionForm mode="create" options={options} />
-        <p className="muted-note">
-          <Link className="text-link" href="/transactions">
-            Return to transactions
-          </Link>
-        </p>
+    <div className="k-page k-narrow">
+      <PageHead
+        title={original ? "Copy transaction" : "Add transaction"}
+        lede={
+          original
+            ? "Dated today. Nothing is saved until you press Save."
+            : undefined
+        }
+        back={{ href: "/transactions", label: "Transactions" }}
+      />
+      <section className="k-card">
+        <EntryPage
+          options={options}
+          initial={initial}
+          back={original ? `/transactions/${copy}` : "/transactions"}
+        />
       </section>
     </div>
   );

@@ -70,6 +70,12 @@ export const API_OPERATIONS = {
     pathParams: ["account"],
     financial: true,
   },
+  "accounts.transactions": {
+    method: "GET",
+    path: "accounts/{account}/transactions",
+    pathParams: ["account"],
+    financial: true,
+  },
   "accounts.update": {
     method: "PUT",
     path: "accounts/{account}",

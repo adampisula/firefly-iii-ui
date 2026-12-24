@@ -1,161 +1,87 @@
+import type { Metadata } from "next";
+import { CardHead, PageHead } from "@/components/kit/page";
+import { SHORTCUTS } from "@/lib/shortcuts";
+import { backendPublicUrl, openPage } from "@/lib/page-context";
 import packageMetadata from "../../../../package.json" with { type: "json" };
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { getServerEnvironment } from "@/lib/server-env";
-import { PageHeader, Status } from "@/components/ui/primitives";
 
-export const dynamic = "force-dynamic";
-
-function backendPublicUrlOrNull(): string | null {
-  try {
-    return getServerEnvironment()
-      .backendPublicUrl.toString()
-      .replace(/\/$/, "");
-  } catch {
-    return null;
-  }
-}
+export const metadata: Metadata = { title: "Help" };
 
 export default async function HelpPage() {
-  const context = await getSessionApiContext().catch(() => null);
-  const backendPublicUrl = backendPublicUrlOrNull();
-  let releaseNotes: string | null = null;
-  let releaseVersion: string | null = null;
-  let configCount: number | null = null;
-  if (context && context.compatibility.status === "verified") {
-    const [release, configuration] = await Promise.all([
-      context.client.request("release-notes.index").catch(() => null),
-      context.client.request("configuration.index").catch(() => null),
-    ]);
-    if (release?.data && typeof release.data === "object") {
-      const root = release.data as {
-        data?: { attributes?: { version?: string; notes?: string } };
-      };
-      releaseVersion = root.data?.attributes?.version ?? null;
-      releaseNotes = root.data?.attributes?.notes ?? null;
-    }
-    if (configuration?.data && typeof configuration.data === "object") {
-      const root = configuration.data as { data?: unknown[] };
-      configCount = Array.isArray(root.data) ? root.data.length : null;
-    }
-  }
-
+  await openPage();
+  const backend = backendPublicUrl();
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Help and system"
-        title="Firefly frontend"
-        lede="Version, connection diagnostics and native backend help links."
-      />
-      <section className="panel">
-        <dl className="detail-list">
+    <div className="k-page k-narrow">
+      <PageHead title="Help" back={{ href: "/settings", label: "Settings" }} />
+      <section className="k-card">
+        <CardHead title="Keyboard shortcuts" />
+        <dl className="k-facts">
+          {SHORTCUTS.map(([keys, action]) => (
+            <div key={action}>
+              <dt>{action}</dt>
+              <dd>
+                <kbd className="k-kbd">{keys}</kbd>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+      <section className="k-card">
+        <CardHead title="Good to know" />
+        <dl className="k-stack">
           <div>
-            <dt>Frontend version</dt>
-            <dd>{packageMetadata.version}</dd>
+            <dt>
+              <strong>Recurring transactions do not appear</strong>
+            </dt>
+            <dd className="k-muted">
+              Firefly III creates them in a daily job that its server has to
+              run. If none ever appear, that job is probably not set up.{" "}
+              <a
+                href="https://docs.firefly-iii.org/how-to/firefly-iii/advanced/cron/"
+                target="_blank"
+                rel="noreferrer"
+              >
+                How to set it up
+              </a>
+            </dd>
           </div>
           <div>
-            <dt>Required backend</dt>
-            <dd>Firefly III 6.7.9 (exact version)</dd>
+            <dt>
+              <strong>An account balance looks wrong</strong>
+            </dt>
+            <dd className="k-muted">
+              Open the account and choose “Check statement”. It shows which
+              transactions do not match your bank.
+            </dd>
           </div>
           <div>
-            <dt>Connection</dt>
-            <dd>
-              {context ? (
-                <Status
-                  kind={
-                    context.compatibility.status === "verified"
-                      ? "success"
-                      : "warning"
-                  }
-                >
-                  {context.compatibility.status === "verified"
-                    ? "Verified"
-                    : "Compatibility blocked"}
-                </Status>
+            <dt>
+              <strong>Something is missing here</strong>
+            </dt>
+            <dd className="k-muted">
+              {backend ? (
+                <a href={backend} target="_blank" rel="noreferrer">
+                  Open Firefly III itself
+                </a>
               ) : (
-                <Status kind="warning">Not connected</Status>
+                "Open Firefly III itself"
               )}
+              . Both show the same data.
             </dd>
           </div>
         </dl>
-        <p className="muted-note">
-          Internal upstream URLs, tokens and credentials are intentionally not
-          shown in diagnostics.
-        </p>
       </section>
-
-      <section className="panel">
-        <h2>Release notes and configuration</h2>
-        {releaseVersion ? (
-          <p>
-            Latest release metadata: <strong>{releaseVersion}</strong>
-          </p>
-        ) : (
-          <p className="muted-note">
-            Release notes are unavailable for this session.
-          </p>
-        )}
-        {releaseNotes ? <p className="pre-wrap">{releaseNotes}</p> : null}
-        <p className="muted-note">
-          Configuration keys returned: {configCount ?? "not available"}. Values
-          are not dumped because they may contain secrets.
-        </p>
-      </section>
-
-      <section className="panel">
-        <h2>Automatic processing and cron</h2>
-        <p>
-          Recurrences, rules of type store/update and scheduled processing are
-          executed by the backend cron job. The frontend does not run cron and
-          does not store the CLI token. Generate or regenerate the personal cron
-          token in the native profile.
-        </p>
-        {backendPublicUrl ? (
-          <a
-            className="text-link"
-            href={`${backendPublicUrl}/profile`}
-            rel="noreferrer"
-          >
-            Open native profile for the cron token
-          </a>
-        ) : null}
-      </section>
-
-      <section className="panel">
-        <h2>Installer, recovery and support</h2>
-        <p>
-          Database initialization/upgrade, key generation, debug pages, route
-          inspection and browser-state recovery are operator/native workflows.
-          They are not API-mediated and are not rebuilt here. Use the official
-          image documentation and native interface for those operations.
-        </p>
-        <p className="muted-note">
-          No arbitrary command runner, database access, backend patch or
-          scraping is used by this frontend.
-        </p>
-      </section>
-
-      <section className="panel">
-        <h2>Native Firefly help</h2>
-        <p>
-          Backend administration, user support, release notes and native
-          settings live in the Firefly backend interface.
-        </p>
-        {backendPublicUrl ? (
-          <ul className="link-list">
-            <li>
-              <a href={backendPublicUrl} rel="noreferrer">
-                Open the native Firefly interface
-              </a>
-            </li>
-            <li>
-              <a href={`${backendPublicUrl}/profile/oauth`} rel="noreferrer">
-                Manage personal access tokens
-              </a>
-            </li>
-          </ul>
-        ) : (
-          <p className="muted-note">Native links require BACKEND_PUBLIC_URL.</p>
-        )}
+      <section className="k-card">
+        <CardHead title="Versions" />
+        <dl className="k-facts">
+          <div>
+            <dt>This app</dt>
+            <dd>{packageMetadata.version}</dd>
+          </div>
+          <div>
+            <dt>Firefly III</dt>
+            <dd>6.7.9</dd>
+          </div>
+        </dl>
       </section>
     </div>
   );

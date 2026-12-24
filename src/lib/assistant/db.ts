@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getDataRoot } from "../user-data/owner-key.ts";
@@ -93,8 +93,4 @@ export function resetAssistantDbForTests(): void {
   if (!database) return;
   database.close();
   database = null;
-}
-
-export function assistantDbExists(): boolean {
-  return existsSync(assistantDatabasePath());
 }

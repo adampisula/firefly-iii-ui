@@ -1,19 +1,5 @@
+import { amount, checked, value } from "../../lib/forms.ts";
 import type { BudgetDraft, BudgetLimitDraft } from "./service";
-
-export function value(formData: FormData, key: string): string {
-  const entry = formData.get(key);
-  return typeof entry === "string" ? entry : "";
-}
-
-export function checked(
-  formData: FormData,
-  key: string,
-  fallback = false,
-): boolean {
-  const entry = formData.get(key);
-  if (entry === null) return fallback;
-  return entry === "on" || entry === "true";
-}
 
 export function budgetDraftFromForm(formData: FormData): BudgetDraft {
   return {
@@ -22,7 +8,7 @@ export function budgetDraftFromForm(formData: FormData): BudgetDraft {
     order: value(formData, "order").trim(),
     notes: value(formData, "notes"),
     autoBudgetType: value(formData, "auto_budget_type") || "none",
-    autoBudgetAmount: value(formData, "auto_budget_amount").trim(),
+    autoBudgetAmount: amount(formData, "auto_budget_amount"),
     autoBudgetPeriod: value(formData, "auto_budget_period"),
     currencyCode: value(formData, "auto_budget_currency_code"),
   };
@@ -32,7 +18,9 @@ export function limitDraftFromForm(formData: FormData): BudgetLimitDraft {
   return {
     start: value(formData, "start"),
     end: value(formData, "end"),
-    amount: value(formData, "amount").trim(),
+    amount: amount(formData, "amount"),
     currencyCode: value(formData, "currency_code"),
   };
 }
+
+export { value };

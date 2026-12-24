@@ -5,7 +5,15 @@ import nextTypeScript from "eslint-config-next/typescript";
 const eslintConfig = [
   ...nextVitals,
   ...nextTypeScript,
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
+  globalIgnores([
+    ".next/**",
+    "out/**",
+    "build/**",
+    "next-env.d.ts",
+    "mobile/**",
+    "test-results/**",
+    "playwright-report/**",
+  ]),
 ];
 
 export default eslintConfig;

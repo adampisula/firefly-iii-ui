@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  moveMoney,
   mapPiggyBanks,
   mapPiggyEvents,
   piggyPayload,
@@ -104,31 +105,28 @@ test("piggy validation enforces target, dates, account and reserved amount", () 
   );
 });
 
-test("piggy payload preserves other account allocations", () => {
-  const payload = piggyPayload(
-    draft({ accountId: "2", currentAmount: "150", targetDate: "2026-12-31" }),
-    [
-      {
-        accountId: "2",
-        name: "Bank",
-        currentAmount: "100",
-        currencyCode: "EUR",
-        decimalPlaces: 2,
-      },
-      {
-        accountId: "3",
-        name: "Cash",
-        currentAmount: "50",
-        currencyCode: "EUR",
-        decimalPlaces: 2,
-      },
-    ],
-  );
-  assert.equal(payload.target_amount, "1000");
-  assert.equal(payload.transaction_currency_code, "EUR");
-  assert.equal(payload.target_date, "2026-12-31");
-  assert.deepEqual(payload.accounts, [
-    { account_id: "3", current_amount: "50" },
-    { account_id: "2", current_amount: "150" },
+test("editing a goal leaves its money alone", () => {
+  assert.deepEqual(piggyPayload(draft()).accounts, [
+    { account_id: "1", current_amount: "0" },
   ]);
+  const edited = piggyPayload(draft(), true);
+  assert.equal("accounts" in edited, false);
+  assert.equal(edited.target_date, null);
+  assert.equal(edited.notes, "");
+});
+
+test("moving money keeps the other accounts and never goes below zero", () => {
+  const goal = {
+    decimalPlaces: 2,
+    accounts: [
+      { accountId: "2", currentAmount: "100.000000000000" },
+      { accountId: "3", currentAmount: "50" },
+    ],
+  };
+  assert.deepEqual(moveMoney(goal, "2", "12.50"), [
+    { account_id: "3", current_amount: "50" },
+    { account_id: "2", current_amount: "112.50" },
+  ]);
+  assert.equal(moveMoney(goal, "3", "-50.01"), null);
+  assert.equal(moveMoney(goal, "3", "-50")[1].current_amount, "0.00");
 });

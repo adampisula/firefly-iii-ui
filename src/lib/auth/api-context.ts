@@ -27,12 +27,6 @@ function rememberCompatibility(key: string, state: CompatibilityState) {
   }
 }
 
-export function forgetCompatibility(identity: string) {
-  for (const key of compatibilityCache.keys()) {
-    if (key.startsWith(`${identity}|`)) compatibilityCache.delete(key);
-  }
-}
-
 export async function getSessionApiContext(): Promise<SessionApiContext | null> {
   const auth = await getCurrentAuth();
   if (!auth.session || !auth.accessToken) return null;

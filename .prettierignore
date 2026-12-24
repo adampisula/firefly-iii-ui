@@ -2,3 +2,10 @@ plans/**
 AGENTS.md
 MASTER-PROMPT.md
 backend-compatibility.json
+docs/mobile/design/project/**
+mobile/node_modules
+mobile/android
+mobile/ios
+mobile/.expo
+mobile/.signing
+mobile/dist

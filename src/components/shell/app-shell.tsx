@@ -1,22 +1,25 @@
 "use client";
 
+import { SHORTCUTS } from "@/lib/shortcuts";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Suspense,
+  useCallback,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
 import {
-  ALL_NAV_LINKS,
-  BOTTOM_NAV_LINKS,
-  NAV_GROUPS,
-  findNavLinkByPath,
-  getNavIcon,
+  ASSISTANT_LINK,
+  MAIN_NAV,
+  ORGANISE_NAV,
+  SETTINGS_LINK,
+  activeNavId,
+  type NavLink,
 } from "@/lib/nav";
-import type { AppearanceSettings } from "@/lib/appearance";
 import {
   applyAppearance,
   clearAppearanceCache,
@@ -25,11 +28,13 @@ import {
   hydrateAppearanceFromServer,
   saveAppearance,
   subscribeDisplayPreferences,
-  writeAppearance,
 } from "@/lib/appearance-store";
-import { Button, Dialog, Status } from "@/components/ui/primitives";
 import { Icon } from "@/components/ui/icon";
-import { AppearanceControls } from "@/components/appearance/appearance-controls";
+import { Sheet } from "@/components/kit/sheet";
+import { Toaster } from "@/components/kit/toast";
+import { QuickAdd } from "@/features/entry/quick-add";
+import { onShellEvents, type AddRequest } from "./bus";
+import { CommandPalette, type PaletteAction } from "./command-palette";
 import { usePrivacy } from "./privacy-context";
 import styles from "./shell.module.css";
 
@@ -38,161 +43,73 @@ export interface ShellUser {
   role: string | null;
 }
 
-export interface AppShellProps {
-  user: ShellUser | null;
-  backendPublicUrl: string | null;
-  children: ReactNode;
+const JUMPS: Readonly<Record<string, string>> = {
+  o: "/",
+  t: "/transactions",
+  a: "/accounts",
+  b: "/budgets",
+  s: "/subscriptions",
+  i: "/insights",
+};
+
+function isTyping(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+  );
 }
 
-const DATE_RANGES = [
-  { value: "this-month", label: "This month" },
-  { value: "last-30-days", label: "Last 30 days" },
-  { value: "year-to-date", label: "Year to date" },
-  { value: "all", label: "All time" },
-] as const;
-
-function DateRangeSelector() {
-  const params = useSearchParams();
+/** Links that keep the chosen period when both pages understand it. */
+function NavItems({
+  links,
+  className,
+  onNavigate,
+}: {
+  links: readonly NavLink[];
+  className: string;
+  onNavigate?: () => void;
+}) {
   const pathname = usePathname();
-  const router = useRouter();
-  const current = params.get("range") ?? "this-month";
+  const period = useSearchParams().get("period");
+  const active = activeNavId(pathname);
+  return links.map((link) => (
+    <Link
+      key={link.id}
+      className={className}
+      href={
+        link.period && period
+          ? `${link.href}?period=${encodeURIComponent(period)}`
+          : link.href
+      }
+      aria-current={link.id === active ? "page" : undefined}
+      title={link.label}
+      onClick={onNavigate}
+    >
+      <Icon name={link.icon} size={19} />
+      <span>{link.label}</span>
+    </Link>
+  ));
+}
 
+function NavList(props: Parameters<typeof NavItems>[0]) {
   return (
-    <label className={styles.dateRange}>
-      <span className={styles.dateRangeLabel}>Date range</span>
-      <select
-        className={styles.dateSelect}
-        aria-label="Date range"
-        value={current}
-        onChange={(event) => {
-          const next = new URLSearchParams(params.toString());
-          if (event.target.value === "all") next.delete("range");
-          else next.set("range", event.target.value);
-          const query = next.toString();
-          router.replace(query ? `${pathname}?${query}` : pathname, {
-            scroll: false,
-          });
-        }}
-      >
-        {DATE_RANGES.map((range) => (
-          <option key={range.value} value={range.value}>
-            {range.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <Suspense fallback={null}>
+      <NavItems {...props} />
+    </Suspense>
   );
 }
 
-function AppearanceDialog({
-  open,
-  onOpenChange,
-  settings,
-  onChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  settings: AppearanceSettings;
-  onChange: (settings: AppearanceSettings) => void;
-}) {
-  return (
-    <Dialog open={open} title="Appearance" onOpenChange={onOpenChange}>
-      <AppearanceControls settings={settings} onChange={onChange} compact />
-    </Dialog>
-  );
-}
-
-function UserMenu({
+export function AppShell({
   user,
-  backendPublicUrl,
+  assistant,
+  children,
 }: {
-  user: ShellUser | null;
-  backendPublicUrl: string | null;
+  user: ShellUser;
+  assistant: boolean;
+  children: ReactNode;
 }) {
   const router = useRouter();
-  const [working, setWorking] = useState(false);
-
-  const disconnect = async () => {
-    setWorking(true);
-    try {
-      await fetch("/api/auth/session", { method: "DELETE" });
-      clearAppearanceCache();
-      router.refresh();
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const initials = user ? user.email.slice(0, 2).toUpperCase() : "FF";
-
-  return (
-    <details className={styles.userMenu}>
-      <summary
-        className={styles.userMenuSummary}
-        aria-label="Account and native navigation"
-      >
-        <span className={styles.userMenuAvatar} aria-hidden="true">
-          {initials}
-        </span>
-      </summary>
-      <div className={styles.userMenuDropdown}>
-        <p className={styles.userMenuHeader}>
-          <strong>{user ? user.email : "Not connected"}</strong>
-          <br />
-          <span className={styles.userMenuRole}>
-            {user
-              ? (user.role ?? "Connected session")
-              : "Connect to use Firefly"}
-          </span>
-        </p>
-        <p className={styles.userMenuNote}>
-          Firefly runs in English. Identity, security and token controls stay on
-          the native backend and use a separate session.
-        </p>
-        {backendPublicUrl ? (
-          <ul className={styles.userMenuLinks}>
-            <li>
-              <a href={`${backendPublicUrl}/profile`}>Native profile</a>
-            </li>
-            <li>
-              <a href={`${backendPublicUrl}/profile/oauth`}>
-                Native tokens and OAuth
-              </a>
-            </li>
-            <li>
-              <a href={`${backendPublicUrl}/mfa/index`}>
-                Native multi-factor settings
-              </a>
-            </li>
-          </ul>
-        ) : (
-          <p className={styles.userMenuNote}>
-            Native account links are unavailable until BACKEND_PUBLIC_URL is
-            configured.
-          </p>
-        )}
-        <div className={styles.userMenuActions}>
-          {user ? (
-            <Button
-              type="button"
-              tone="quiet"
-              disabled={working}
-              onClick={disconnect}
-            >
-              {working ? "Disconnecting..." : "Disconnect this browser"}
-            </Button>
-          ) : (
-            <Link className={styles.menuLinkButton} href="/">
-              Connect account
-            </Link>
-          )}
-        </div>
-      </div>
-    </details>
-  );
-}
-
-export function AppShell({ user, backendPublicUrl, children }: AppShellProps) {
   const pathname = usePathname();
   const { privacy, setPrivacy } = usePrivacy();
   const settings = useSyncExternalStore(
@@ -200,33 +117,39 @@ export function AppShell({ user, backendPublicUrl, children }: AppShellProps) {
     getAppearanceSnapshot,
     getAppearanceServerSnapshot,
   );
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [railCollapsed, setRailCollapsed] = useState(false);
-  const [pendingHref, setPendingHref] = useState<`/${string}` | null>(null);
+  const [open, setOpen] = useState<
+    "palette" | "more" | "shortcuts" | AddRequest | null
+  >(null);
+  const close = useCallback(() => setOpen(null), []);
+  const main = useRef<HTMLElement>(null);
+  const dark = useSyncExternalStore(
+    subscribeDisplayPreferences,
+    () => document.documentElement.dataset.theme === "dark",
+    () => false,
+  );
 
   useEffect(() => {
-    queueMicrotask(() => setPendingHref(null));
+    // The server needs the time zone to know which day it is here.
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!document.cookie.includes(`ff_tz=${encodeURIComponent(zone)}`)) {
+      document.cookie = `ff_tz=${encodeURIComponent(zone)}; path=/; max-age=31536000; samesite=lax`;
+      router.refresh();
+    }
+    void hydrateAppearanceFromServer();
+    const renewed = Number(sessionStorage.getItem("ff.renewed"));
+    if (Date.now() - renewed > 12 * 60 * 60 * 1000) {
+      void fetch("/api/auth/session", { method: "PATCH" })
+        .then((response) => {
+          if (response.ok)
+            sessionStorage.setItem("ff.renewed", String(Date.now()));
+        })
+        .catch(() => undefined);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    main.current?.scrollTo(0, 0);
   }, [pathname]);
-
-  useEffect(() => {
-    if (user) {
-      void hydrateAppearanceFromServer();
-      return;
-    }
-    const current = getAppearanceSnapshot();
-    if (current.background.hasImage) {
-      writeAppearance({
-        ...current,
-        background: {
-          hasImage: false,
-          updatedAt: null,
-          url: null,
-          mime: null,
-        },
-      });
-    }
-  }, [user]);
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -236,305 +159,270 @@ export function AppShell({ user, backendPublicUrl, children }: AppShellProps) {
     return () => media.removeEventListener("change", listener);
   }, [settings]);
 
-  const updateSettings = (next: AppearanceSettings) => {
-    if (user) void saveAppearance(next);
-    else writeAppearance(next);
+  const toggleTheme = () =>
+    void saveAppearance({ ...settings, theme: dark ? "light" : "dark" });
+  const disconnect = async () => {
+    await fetch("/api/auth/session", { method: "DELETE" });
+    clearAppearanceCache();
+    router.replace("/connect");
+    router.refresh();
   };
 
-  const activeLink = findNavLinkByPath(pathname);
-  const pageTitle = activeLink?.label ?? "Firefly";
-  const pendingReached =
-    pendingHref === null ||
-    (pendingHref === "/" ? pathname === "/" : pathname.startsWith(pendingHref));
-  const activeHref = pendingHref && !pendingReached ? pendingHref : pathname;
-  const isActive = (href: `/${string}`) =>
-    href === "/" ? activeHref === "/" : activeHref.startsWith(href);
+  useEffect(
+    () => onShellEvents({ add: setOpen, palette: () => setOpen("palette") }),
+    [],
+  );
 
-  const nav = NAV_GROUPS.map((group) => ({
-    ...group,
-    links: group.links.map((link) => ({
-      ...link,
-      active: isActive(link.href),
-    })),
-  }));
+  useEffect(() => {
+    let jumping = 0;
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && key === "k") {
+        event.preventDefault();
+        setOpen((current) => (current ? current : "palette"));
+        return;
+      }
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.repeat ||
+        isTyping(event.target) ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (Date.now() - jumping < 1200 && JUMPS[key]) {
+        jumping = 0;
+        router.push(JUMPS[key]);
+        return;
+      }
+      jumping = 0;
+      if (key === "g") jumping = Date.now();
+      else if (key === "/") {
+        event.preventDefault();
+        setOpen("palette");
+      } else if (key === "n") {
+        event.preventDefault();
+        setOpen({});
+      } else if (key === "h") setPrivacy(!privacy);
+      else if (key === "?") setOpen("shortcuts");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [router, privacy, setPrivacy]);
 
-  const userInitials = user ? user.email.slice(0, 2).toUpperCase() : "FF";
-  const userName = user ? user.email.split("@")[0] : "Not connected";
-  const userSub = user ? (user.role ?? "Connected") : "Connect an account";
+  const actions: PaletteAction[] = [
+    {
+      label: "Add expense",
+      icon: "plus",
+      keywords: "new transaction withdrawal spend",
+      shortcut: "N",
+      run: () => setOpen({ type: "withdrawal" }),
+    },
+    {
+      label: "Add income",
+      icon: "arrowDown",
+      keywords: "new transaction deposit salary",
+      run: () => setOpen({ type: "deposit" }),
+    },
+    {
+      label: "Add transfer",
+      icon: "swap",
+      keywords: "new transaction move between accounts",
+      run: () => setOpen({ type: "transfer" }),
+    },
+    {
+      label: privacy ? "Show amounts" : "Hide amounts",
+      icon: privacy ? "eye" : "eyeoff",
+      keywords: "privacy",
+      shortcut: "H",
+      run: () => setPrivacy(!privacy),
+    },
+    {
+      label: dark ? "Use light theme" : "Use dark theme",
+      icon: dark ? "sun" : "moon",
+      keywords: "appearance mode",
+      run: toggleTheme,
+    },
+    {
+      label: "Keyboard shortcuts",
+      icon: "help",
+      shortcut: "?",
+      run: () => setOpen("shortcuts"),
+    },
+    {
+      label: "Disconnect this browser",
+      icon: "logout",
+      keywords: "log out sign out",
+      run: () => void disconnect(),
+    },
+  ];
+
+  const secondary = assistant ? [ASSISTANT_LINK] : [];
+  const privacyButton = (
+    <button
+      className={styles.tool}
+      type="button"
+      aria-pressed={privacy}
+      aria-label="Hide amounts"
+      title={privacy ? "Show amounts (H)" : "Hide amounts (H)"}
+      onClick={() => setPrivacy(!privacy)}
+    >
+      <Icon name={privacy ? "eyeoff" : "eye"} size={19} />
+    </button>
+  );
 
   return (
     <div className={styles.frame}>
       <a className={styles.skipLink} href="#main-content">
         Skip to main content
       </a>
-
-      <div
-        className={styles.slab}
-        data-rail-collapsed={railCollapsed || undefined}
-      >
+      <div className={styles.slab}>
         <aside className={styles.rail} aria-label="Primary navigation">
-          <div className={styles.railTop}>
-            <Link className={styles.railBrand} href="/">
-              <span className={styles.brandMark} aria-hidden="true">
-                <Icon name="grid" size={22} />
-              </span>
-              <div className={styles.brandText}>
-                <b className={styles.brandTitle}>Firefly</b>
-                <small className={styles.brandSubtitle}>Personal finance</small>
-              </div>
-            </Link>
-            <button
-              className={styles.railFold}
-              type="button"
-              aria-label={railCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-expanded={!railCollapsed}
-              onClick={() => setRailCollapsed((c) => !c)}
-            >
-              <Icon name="panel" size={18} />
-            </button>
-          </div>
-
-          <nav className={styles.railNav}>
-            {nav.map((group) => (
-              <div className={styles.navGroup} key={group.id}>
-                <p className={styles.navGroupLabel}>{group.label}</p>
-                <ul className={styles.navList}>
-                  {group.links.map((link) => (
-                    <li key={link.id}>
-                      <Link
-                        className={styles.navLink}
-                        href={link.href}
-                        aria-current={link.active ? "page" : undefined}
-                        data-active={link.active || undefined}
-                        data-planned={link.status === "planned" || undefined}
-                        title={link.description}
-                        aria-description={link.description}
-                        onClick={() => setPendingHref(link.href)}
-                      >
-                        <span className={styles.navMark} aria-hidden="true">
-                          <Icon name={getNavIcon(link.id)} size={18} />
-                        </span>
-                        <span className={styles.navLabel}>{link.label}</span>
-                        {link.status === "planned" && !link.active ? (
-                          <span className={styles.navPlanned}>Soon</span>
-                        ) : null}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </nav>
-
-          <div className={styles.userProfile}>
-            <span className={styles.userAvatar} aria-hidden="true">
-              {userInitials}
+          <Link className={styles.brand} href="/">
+            <span className={styles.brandMark} aria-hidden="true">
+              <Icon name="verdelo" size={20} />
             </span>
-            <div className={styles.userText}>
-              <b>{userName}</b>
-              <small>{userSub}</small>
-            </div>
-            <UserMenu user={user} backendPublicUrl={backendPublicUrl} />
+            <span>Firefly</span>
+          </Link>
+          <nav className={styles.nav}>
+            <NavList
+              links={[...MAIN_NAV, ...secondary]}
+              className={styles.navLink}
+            />
+            <p>Organise</p>
+            <NavList links={ORGANISE_NAV} className={styles.navLink} />
+          </nav>
+          <div className={styles.railFoot}>
+            <NavList links={[SETTINGS_LINK]} className={styles.navLink} />
           </div>
         </aside>
 
         <div className={styles.stage}>
-          <header className={styles.mobileHeader}>
-            <Link className={styles.mobileBrand} href="/">
-              <span className={styles.brandMark} aria-hidden="true">
-                <Icon name="grid" size={18} />
-              </span>
-              <span>Firefly</span>
-            </Link>
-            <div className={styles.mobileHeaderActions}>
-              <Link
-                className={styles.iconLink}
-                href="/search"
-                aria-label="Search"
-              >
-                <Icon name="search" size={18} />
-              </Link>
-              <button
-                className={styles.iconButton}
-                type="button"
-                aria-pressed={privacy}
-                aria-label={privacy ? "Show amounts" : "Hide amounts"}
-                onClick={() => setPrivacy(!privacy)}
-              >
-                <Icon name={privacy ? "eye" : "eyeoff"} size={18} />
-              </button>
-              <button
-                className={styles.iconButton}
-                type="button"
-                aria-label="Appearance"
-                onClick={() => setAppearanceOpen(true)}
-              >
-                <Icon
-                  name={settings.theme === "dark" ? "sun" : "moon"}
-                  size={18}
-                />
-              </button>
-              <UserMenu user={user} backendPublicUrl={backendPublicUrl} />
-            </div>
-          </header>
-
           <header className={styles.topbar}>
-            <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
-              <ol className={styles.breadcrumbList}>
-                <li>
-                  <Link href="/">Firefly</Link>
-                </li>
-                <li aria-current="page" title={activeLink?.description}>
-                  {pageTitle}
-                </li>
-              </ol>
-            </nav>
-
-            <Link
-              className={styles.searchPill}
-              href="/search"
+            <Link className={styles.mobileBrand} href="/" aria-label="Overview">
+              <span className={styles.brandMark} aria-hidden="true">
+                <Icon name="verdelo" size={18} />
+              </span>
+            </Link>
+            <button
+              className={styles.search}
+              type="button"
               aria-label="Search"
+              onClick={() => setOpen("palette")}
             >
               <Icon name="search" size={18} />
-              <span>Search transactions, accounts, pages</span>
-              <kbd className={styles.kbd}>⌘K</kbd>
-            </Link>
-
-            <div className={styles.topbarTools}>
-              <Suspense
-                fallback={<span className={styles.dateRangeFallback} />}
-              >
-                <DateRangeSelector />
-              </Suspense>
-
-              <Link
-                className={styles.accentCircleBtn}
-                href="/transactions/new"
-                aria-label="New transaction"
-              >
-                <Icon name="plus" size={20} />
-              </Link>
-
+              <span>Search or jump to…</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <div className={styles.tools}>
+              {privacyButton}
               <button
-                className={styles.circleBtn}
+                className={styles.tool}
                 type="button"
-                aria-label="Appearance"
-                onClick={() => setAppearanceOpen(true)}
+                aria-label={dark ? "Use light theme" : "Use dark theme"}
+                title={dark ? "Light theme" : "Dark theme"}
+                onClick={toggleTheme}
               >
-                <Icon
-                  name={settings.theme === "dark" ? "sun" : "moon"}
-                  size={18}
-                />
+                <Icon name={dark ? "sun" : "moon"} size={19} />
               </button>
-
               <button
-                className={styles.circleBtn}
+                className={`k-btn k-btn--primary ${styles.add}`}
                 type="button"
-                aria-pressed={privacy}
-                aria-label={privacy ? "Show amounts" : "Hide amounts"}
-                onClick={() => setPrivacy(!privacy)}
+                title="Add transaction (N)"
+                onClick={() => setOpen({})}
               >
-                <Icon name={privacy ? "eye" : "eyeoff"} size={18} />
+                <Icon name="plus" size={18} />
+                Add
               </button>
-
-              <Link
-                className={styles.circleBtn}
-                href="/notifications"
-                aria-label="Notifications"
-              >
-                <Icon name="bell" size={18} />
-              </Link>
-
-              <div className={styles.topbarSep} />
-
-              <UserMenu user={user} backendPublicUrl={backendPublicUrl} />
             </div>
           </header>
-
-          <main className={styles.main} id="main-content" tabIndex={-1}>
+          <main
+            className={styles.main}
+            id="main-content"
+            tabIndex={-1}
+            ref={main}
+          >
             {children}
           </main>
         </div>
       </div>
 
       <nav className={styles.bottomNav} aria-label="Frequent destinations">
-        {BOTTOM_NAV_LINKS.map((link) => (
-          <Link
-            className={styles.bottomLink}
-            key={link.id}
-            href={link.href}
-            aria-current={isActive(link.href) ? "page" : undefined}
-            data-active={isActive(link.href) || undefined}
-            title={link.description}
-            aria-description={link.description}
-            onClick={() => setPendingHref(link.href)}
-          >
-            <span className={styles.navMark} aria-hidden="true">
-              <Icon name={getNavIcon(link.id)} size={18} />
-            </span>
-            <span>{link.label}</span>
-          </Link>
-        ))}
+        <NavList links={MAIN_NAV.slice(0, 2)} className={styles.bottomLink} />
+        <button
+          className={styles.bottomAdd}
+          type="button"
+          aria-label="Add transaction"
+          onClick={() => setOpen({})}
+        >
+          <Icon name="plus" size={24} />
+        </button>
+        <NavList links={[MAIN_NAV[3]]} className={styles.bottomLink} />
         <button
           className={styles.bottomLink}
           type="button"
-          onClick={() => setMoreOpen(true)}
+          onClick={() => setOpen("more")}
         >
-          <span className={styles.navMark} aria-hidden="true">
-            <Icon name="plus" size={18} />
-          </span>
+          <Icon name="more" size={19} />
           <span>More</span>
         </button>
       </nav>
 
-      <AppearanceDialog
-        open={appearanceOpen}
-        onOpenChange={setAppearanceOpen}
-        settings={settings}
-        onChange={updateSettings}
-      />
-
-      <Dialog open={moreOpen} title="All sections" onOpenChange={setMoreOpen}>
-        <div className={styles.moreGroups}>
-          {NAV_GROUPS.map((group) => (
-            <section key={group.id}>
-              <h3 className={styles.moreGroupTitle}>{group.label}</h3>
-              <ul className={styles.moreList}>
-                {group.links.map((link) => (
-                  <li key={link.id}>
-                    <Link
-                      className={styles.moreLink}
-                      href={link.href}
-                      title={link.description}
-                      aria-description={link.description}
-                      onClick={() => {
-                        setPendingHref(link.href);
-                        setMoreOpen(false);
-                      }}
-                    >
-                      <span>{link.label}</span>
-                      {link.status === "planned" ? (
-                        <Status kind="neutral">Soon</Status>
-                      ) : null}
-                    </Link>
-                    <p className={styles.moreDescription}>{link.description}</p>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-        </div>
-        <p className={styles.userMenuNote}>
-          Sections marked Soon are not simulated with financial data. Available
-          pages read the existing Firefly API.
-        </p>
-      </Dialog>
-
-      <span className={styles.srOnly} aria-live="polite">
+      {open === "palette" ? (
+        <CommandPalette
+          onClose={close}
+          actions={actions}
+          assistant={assistant}
+        />
+      ) : null}
+      {open === "more" ? (
+        <Sheet title="All pages" onClose={close}>
+          <div className={styles.moreGrid}>
+            <NavList
+              links={[
+                ...MAIN_NAV,
+                ...secondary,
+                ...ORGANISE_NAV,
+                SETTINGS_LINK,
+              ]}
+              className={styles.moreLink}
+              onNavigate={close}
+            />
+          </div>
+          <div className={styles.moreFoot}>
+            <span className="k-muted k-small">{user.email}</span>
+            <button
+              className="k-btn k-btn--sm"
+              type="button"
+              onClick={() => void disconnect()}
+            >
+              Disconnect
+            </button>
+          </div>
+        </Sheet>
+      ) : null}
+      {open === "shortcuts" ? (
+        <Sheet title="Keyboard shortcuts" onClose={close}>
+          <dl className="k-facts">
+            {SHORTCUTS.map(([keys, label]) => (
+              <div key={keys}>
+                <dt>{label}</dt>
+                <dd>
+                  <kbd className="k-kbd">{keys}</kbd>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Sheet>
+      ) : null}
+      {open !== null && typeof open === "object" ? (
+        <QuickAdd request={open} onClose={close} />
+      ) : null}
+      <Toaster />
+      <span className="k-sr" aria-live="polite">
         {privacy ? "Amounts are hidden" : "Amounts are visible"}
       </span>
     </div>
   );
 }
-
-export const ALL_SHELL_NAV = ALL_NAV_LINKS;

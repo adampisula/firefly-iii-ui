@@ -27,16 +27,6 @@ export async function listPreferences(
   });
   return mapPreferences(r.data);
 }
-export const PREFERENCE_KEYS = [
-  "locale",
-  "listPageSize",
-  "viewRange",
-  "frontpageAccounts",
-  "customFiscalYear",
-  "fiscalYearStart",
-  "convert_to_primary",
-  "transaction_journal_optional_fields",
-] as const;
 export function preferenceValue(
   preferences: readonly PreferenceRecord[],
   name: string,

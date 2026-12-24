@@ -358,12 +358,6 @@ export function deleteConversation(ownerKey: string, id: string): boolean {
   return result.changes > 0;
 }
 
-export function deleteAllConversations(ownerKey: string): void {
-  getAssistantDb()
-    .prepare("DELETE FROM assistant_conversations WHERE owner_key = ?")
-    .run(ownerKey);
-}
-
 export function messageHistoryForModel(
   ownerKey: string,
   conversationId: string,

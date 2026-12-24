@@ -1,0 +1,183 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-24T00:00:00Z"
+  },
+  "title": "Firefly mobile app",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Today",
+      "radius": 44
+    },
+    "Activity.dc.html": {
+      "x": 470,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Activity",
+      "radius": 44
+    },
+    "Add.dc.html": {
+      "x": 940,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Add transaction",
+      "radius": 44,
+      "is_interactive": true
+    },
+    "Transaction.dc.html": {
+      "x": 1410,
+      "y": 0,
+      "w": 390,
+      "h": 844,
+      "title": "Transaction",
+      "radius": 44
+    },
+    "Budgets.dc.html": {
+      "x": 0,
+      "y": 1200,
+      "w": 390,
+      "h": 844,
+      "title": "Plan: budgets",
+      "radius": 44
+    },
+    "Bills.dc.html": {
+      "x": 470,
+      "y": 1200,
+      "w": 390,
+      "h": 844,
+      "title": "Plan: bills",
+      "radius": 44
+    },
+    "Goals.dc.html": {
+      "x": 940,
+      "y": 1200,
+      "w": 390,
+      "h": 844,
+      "title": "Plan: goals",
+      "radius": 44
+    },
+    "Insights.dc.html": {
+      "x": 1410,
+      "y": 1200,
+      "w": 390,
+      "h": 844,
+      "title": "Insights",
+      "radius": 44
+    },
+    "Accounts.dc.html": {
+      "x": 0,
+      "y": 2400,
+      "w": 390,
+      "h": 844,
+      "title": "Accounts",
+      "radius": 44
+    },
+    "StatementCheck.dc.html": {
+      "x": 470,
+      "y": 2400,
+      "w": 390,
+      "h": 844,
+      "title": "Statement check",
+      "radius": 44
+    },
+    "More.dc.html": {
+      "x": 940,
+      "y": 2400,
+      "w": 390,
+      "h": 844,
+      "title": "Settings and tools",
+      "radius": 44
+    },
+    "Offline.dc.html": {
+      "x": 0,
+      "y": 3600,
+      "w": 390,
+      "h": 844,
+      "title": "No connection",
+      "radius": 44
+    },
+    "Connect.dc.html": {
+      "x": 470,
+      "y": 3600,
+      "w": 390,
+      "h": 844,
+      "title": "First start",
+      "radius": 44
+    },
+    "NewMonth.dc.html": {
+      "x": 940,
+      "y": 3600,
+      "w": 390,
+      "h": 844,
+      "title": "Empty month",
+      "radius": 44
+    },
+    "TodayLight.dc.html": {
+      "x": 1410,
+      "y": 3600,
+      "w": 390,
+      "h": 844,
+      "title": "Today, light",
+      "radius": 44
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Activity.dc.html",
+    "Add.dc.html",
+    "Transaction.dc.html",
+    "Budgets.dc.html",
+    "Bills.dc.html",
+    "Goals.dc.html",
+    "Insights.dc.html",
+    "Accounts.dc.html",
+    "StatementCheck.dc.html",
+    "More.dc.html",
+    "Offline.dc.html",
+    "Connect.dc.html",
+    "NewMonth.dc.html",
+    "TodayLight.dc.html"
+  ],
+  "notes": {
+    "daily": {
+      "x": 0,
+      "y": -230,
+      "text": "Every day",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "plan": {
+      "x": 0,
+      "y": 970,
+      "text": "Plan and look back",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "accounts": {
+      "x": 0,
+      "y": 2170,
+      "text": "Accounts and tools",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "states": {
+      "x": 0,
+      "y": 3370,
+      "text": "First start, no connection, empty and light",
+      "kind": "title1",
+      "maxW": 1800
+    }
+  },
+  "designSystems": []
+}

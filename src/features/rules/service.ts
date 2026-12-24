@@ -1,4 +1,8 @@
 import type { createApiClient } from "../../lib/api/client.ts";
+import {
+  mapTransactionList,
+  type TransactionList,
+} from "../transactions/service.ts";
 
 export type ApiClient = ReturnType<typeof createApiClient>;
 export interface RuleGroupRecord {
@@ -12,6 +16,8 @@ export interface RuleTriggerRecord {
   id?: string;
   type: string;
   value: string;
+  /** Turned around: matches when this is NOT the case. */
+  prohibited?: boolean;
   active: boolean;
   stopProcessing: boolean;
 }
@@ -37,83 +43,136 @@ export interface RuleRecord {
 }
 
 export const RULE_MOMENTS = [
-  { value: "store-journal", label: "When a transaction is stored" },
-  { value: "update-journal", label: "When a transaction is updated" },
-  { value: "manual-activation", label: "Manual activation only" },
+  { value: "store-journal", label: "A transaction is added" },
+  { value: "update-journal", label: "A transaction is changed" },
+  { value: "manual-activation", label: "Only when I run it" },
 ] as const;
-export const TRIGGER_TYPES = [
-  "description_is",
-  "description_contains",
-  "description_starts",
-  "description_ends",
-  "description_regex",
-  "amount_more",
-  "amount_less",
-  "amount_exactly",
-  "amount_between",
-  "date_after",
-  "date_before",
-  "date_is",
-  "category_is",
-  "budget_is",
-  "tag_is",
-  "account_is",
-  "source_account_is",
-  "destination_account_is",
-  "bill_is",
-  "transaction_type",
-  "reconciled",
-  "notes_contains",
-  "notes_is",
-  "currency_is",
-  "foreign_currency_is",
-  "has_attachments",
-  "has_any_category",
-  "has_no_category",
-  "has_any_budget",
-  "has_no_budget",
-  "has_any_tag",
-  "has_no_tag",
-  "has_any_bill",
-  "has_no_bill",
-] as const;
-export const ACTION_TYPES = [
-  "set_category",
-  "clear_category",
-  "set_budget",
-  "clear_budget",
-  "add_tag",
-  "remove_tag",
-  "remove_all_tags",
-  "set_description",
-  "set_source_account",
-  "set_destination_account",
-  "set_notes",
-  "clear_notes",
-  "link_to_bill",
-  "convert_withdrawal",
-  "convert_deposit",
-  "convert_transfer",
-  "switch_accounts",
-  "update_piggy",
-  "delete_transaction",
-  "set_source_to_cash",
-  "set_destination_to_cash",
-  "set_amount",
-] as const;
-const VALUELESS_ACTIONS = new Set([
-  "clear_category",
-  "clear_budget",
-  "remove_all_tags",
-  "clear_notes",
-  "switch_accounts",
-  "delete_transaction",
-  "convert_withdrawal",
-  "convert_deposit",
-  "convert_transfer",
-  "set_source_to_cash",
-  "set_destination_to_cash",
-]);
+
+export type RuleValueKind =
+  | "text"
+  | "amount"
+  | "date"
+  | "category"
+  | "budget"
+  | "tag"
+  | "account"
+  | "payee"
+  | "bill"
+  | "goal"
+  | "currency"
+  | "type"
+  | "none";
+
+export interface RuleChoice {
+  type: string;
+  label: string;
+  value: RuleValueKind;
+}
+
+/** The conditions people reach for. Others stay as they are when edited. */
+export const RULE_TRIGGERS: readonly RuleChoice[] = [
+  {
+    type: "description_contains",
+    label: "Description contains",
+    value: "text",
+  },
+  { type: "description_is", label: "Description is", value: "text" },
+  {
+    type: "description_starts",
+    label: "Description starts with",
+    value: "text",
+  },
+  { type: "description_ends", label: "Description ends with", value: "text" },
+  { type: "destination_account_is", label: "Money goes to", value: "payee" },
+  {
+    type: "destination_account_contains",
+    label: "Money goes to a name with",
+    value: "text",
+  },
+  { type: "source_account_is", label: "Money comes from", value: "account" },
+  {
+    type: "source_account_contains",
+    label: "Money comes from a name with",
+    value: "text",
+  },
+  { type: "account_is", label: "Any account is", value: "account" },
+  { type: "amount_more", label: "Amount is at least", value: "amount" },
+  { type: "amount_less", label: "Amount is at most", value: "amount" },
+  { type: "amount_is", label: "Amount is exactly", value: "amount" },
+  { type: "transaction_type", label: "Kind is", value: "type" },
+  { type: "category_is", label: "Category is", value: "category" },
+  { type: "has_no_category", label: "Has no category", value: "none" },
+  { type: "budget_is", label: "Budget is", value: "budget" },
+  { type: "has_no_budget", label: "Has no budget", value: "none" },
+  { type: "tag_is", label: "Tag is", value: "tag" },
+  { type: "bill_is", label: "Subscription is", value: "bill" },
+  { type: "notes_contains", label: "Notes contain", value: "text" },
+  { type: "currency_is", label: "Currency is", value: "currency" },
+  { type: "date_after", label: "Date is after", value: "date" },
+  { type: "date_before", label: "Date is before", value: "date" },
+  { type: "has_attachments", label: "Has a file attached", value: "none" },
+];
+
+export const RULE_ACTIONS: readonly RuleChoice[] = [
+  { type: "set_category", label: "Set the category to", value: "category" },
+  { type: "set_budget", label: "Set the budget to", value: "budget" },
+  { type: "add_tag", label: "Add the tag", value: "tag" },
+  {
+    type: "set_description",
+    label: "Change the description to",
+    value: "text",
+  },
+  { type: "link_to_bill", label: "Link to the subscription", value: "bill" },
+  {
+    type: "set_destination_account",
+    label: "Change where money goes to",
+    value: "payee",
+  },
+  {
+    type: "set_source_account",
+    label: "Change where money comes from to",
+    value: "account",
+  },
+  {
+    type: "convert_transfer",
+    label: "Make it a transfer with",
+    value: "account",
+  },
+  {
+    type: "convert_withdrawal",
+    label: "Make it an expense at",
+    value: "payee",
+  },
+  { type: "convert_deposit", label: "Make it income from", value: "payee" },
+  { type: "set_notes", label: "Set the notes to", value: "text" },
+  { type: "append_notes", label: "Add to the notes", value: "text" },
+  { type: "update_piggy", label: "Add to the savings goal", value: "goal" },
+  { type: "clear_category", label: "Remove the category", value: "none" },
+  { type: "clear_budget", label: "Remove the budget", value: "none" },
+  { type: "remove_tag", label: "Remove the tag", value: "tag" },
+  { type: "remove_all_tags", label: "Remove all tags", value: "none" },
+  { type: "clear_notes", label: "Remove the notes", value: "none" },
+  { type: "switch_accounts", label: "Swap the two accounts", value: "none" },
+  {
+    type: "delete_transaction",
+    label: "Delete the transaction",
+    value: "none",
+  },
+];
+
+/** "Description contains", or a readable form of a type we do not list. */
+export function ruleChoice(
+  choices: readonly RuleChoice[],
+  type: string,
+): RuleChoice {
+  return (
+    choices.find((choice) => choice.type === type) ?? {
+      type,
+      label: type.charAt(0).toUpperCase() + type.slice(1).replaceAll("_", " "),
+      value: "text",
+    }
+  );
+}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null
@@ -155,9 +214,6 @@ export function mapRuleGroups(payload: unknown): RuleGroupRecord[] {
       : [];
   });
 }
-export function mapRuleGroup(payload: unknown): RuleGroupRecord | null {
-  return mapRuleGroups({ data: [asRecord(payload).data] })[0] ?? null;
-}
 function mapRows(values: unknown): RuleTriggerRecord[] | RuleActionRecord[] {
   const data = Array.isArray(values) ? values : [];
   return data.flatMap((value) => {
@@ -169,6 +225,7 @@ function mapRows(values: unknown): RuleTriggerRecord[] | RuleActionRecord[] {
         id: nullableText(r.id) ?? undefined,
         type,
         value: text(r.value),
+        ...(r.prohibited === true ? { prohibited: true } : {}),
         active: bool(r.active),
         stopProcessing: bool(r.stop_processing, false),
       },
@@ -221,29 +278,31 @@ export function validateRuleDraft(draft: RuleDraft): {
   errors: Record<string, string>;
 } {
   const errors: Record<string, string> = {};
-  if (!draft.title.trim()) errors.title = "Enter a rule title.";
-  if (!/^\d+$/.test(draft.ruleGroupId))
-    errors.ruleGroupId = "Choose a rule group.";
+  if (!draft.title.trim()) errors.title = "Give the rule a name.";
+  else if (draft.title.trim().length > 100)
+    errors.title = "Use 100 characters or fewer.";
+  if (!/^\d+$/.test(draft.ruleGroupId)) errors.ruleGroupId = "Choose a group.";
   if (!RULE_MOMENTS.some((moment) => moment.value === draft.trigger))
-    errors.trigger = "Choose a trigger moment.";
-  if (draft.triggers.length === 0)
-    errors.triggers = "Add at least one trigger.";
-  if (draft.actions.length === 0) errors.actions = "Add at least one action.";
-  draft.triggers.forEach((row, index) => {
-    if (!(TRIGGER_TYPES as readonly string[]).includes(row.type))
-      errors[`triggers.${index}.type`] = "Unsupported trigger.";
-    if (!row.value.trim())
-      errors[`triggers.${index}.value`] = "Trigger value is required.";
-  });
-  draft.actions.forEach((row, index) => {
-    if (!(ACTION_TYPES as readonly string[]).includes(row.type))
-      errors[`actions.${index}.type`] = "Unsupported action.";
-    if (!VALUELESS_ACTIONS.has(row.type) && !row.value.trim())
-      errors[`actions.${index}.value`] = "Action value is required.";
-  });
+    errors.trigger = "Choose when the rule runs.";
+  if (draft.triggers.length === 0) errors.triggers = "Add a condition.";
+  if (draft.actions.length === 0) errors.actions = "Add something to do.";
+  for (const [key, rows, choices] of [
+    ["triggers", draft.triggers, RULE_TRIGGERS],
+    ["actions", draft.actions, RULE_ACTIONS],
+  ] as const)
+    rows.forEach((row, index) => {
+      if (!/^[a-z_]+$/.test(row.type))
+        errors[`${key}.${index}.type`] = "Choose one.";
+      const known = choices.find((choice) => choice.type === row.type);
+      if (known && known.value !== "none" && !row.value.trim())
+        errors[`${key}.${index}.value`] = "Fill this in.";
+    });
   return { ok: Object.keys(errors).length === 0, errors };
 }
+
 export function rulePayload(draft: RuleDraft): Record<string, unknown> {
+  const valueless = (choices: readonly RuleChoice[], type: string) =>
+    choices.find((choice) => choice.type === type)?.value === "none";
   return {
     title: draft.title.trim(),
     ...(draft.description ? { description: draft.description } : {}),
@@ -254,18 +313,21 @@ export function rulePayload(draft: RuleDraft): Record<string, unknown> {
     active: draft.active,
     triggers: draft.triggers.map((row) => ({
       type: row.type,
-      value: row.value,
+      // Conditions such as "has no category" still need some value.
+      value: valueless(RULE_TRIGGERS, row.type) ? "true" : row.value.trim(),
+      prohibited: row.prohibited ?? false,
       active: row.active,
       stop_processing: row.stopProcessing,
     })),
     actions: draft.actions.map((row) => ({
       type: row.type,
-      value: VALUELESS_ACTIONS.has(row.type) ? "" : row.value,
+      value: valueless(RULE_ACTIONS, row.type) ? "" : row.value.trim(),
       active: row.active,
       stop_processing: row.stopProcessing,
     })),
   };
 }
+
 export function ruleGroupPayload(
   title: string,
   description: string,
@@ -288,15 +350,6 @@ export async function listRuleGroups(
   });
   return mapRuleGroups(r.data);
 }
-export async function getRuleGroup(
-  client: ApiClient,
-  id: string,
-): Promise<RuleGroupRecord | null> {
-  const r = await client.request("rule-groups.show", {
-    pathParameters: { ruleGroup: id },
-  });
-  return mapRuleGroup(r.data);
-}
 export async function listRules(client: ApiClient): Promise<RuleRecord[]> {
   const r = await client.request("rules.index", { query: { limit: 100 } });
   return mapRules(r.data);
@@ -310,13 +363,15 @@ export async function getRule(
   });
   return mapRule(r.data);
 }
-export async function groupRules(
+
+/** Which transactions the rule would touch right now. Changes nothing. */
+export async function ruleMatches(
   client: ApiClient,
   id: string,
-): Promise<RuleRecord[]> {
-  const r = await client.request("rule-groups.rules", {
-    pathParameters: { ruleGroup: id },
-    query: { limit: 100 },
+): Promise<TransactionList> {
+  const response = await client.request("rules.test", {
+    pathParameters: { rule: id },
+    query: { limit: 25 },
   });
-  return mapRules(r.data);
+  return mapTransactionList(response.data);
 }

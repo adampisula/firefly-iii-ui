@@ -1,54 +1,60 @@
-import Link from "next/link";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { listRuleGroups } from "@/features/rules/service";
-import { RuleForm } from "@/features/rules/rule-forms";
-import { ErrorState } from "@/components/shell/states";
+import type { Metadata } from "next";
+import { PageHead } from "@/components/kit/page";
+import { ruleNames } from "@/features/rules/names";
+import { RuleEditor } from "@/features/rules/rule-editor";
+import { listRuleGroups, type RuleDraft } from "@/features/rules/service";
+import { one, openPage, type SearchParams } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Add rule" };
 
-export default async function NewRulePage() {
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <ErrorState level={1} title="Connect to create rules">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  if (context.compatibility.status !== "verified")
-    return (
-      <ErrorState level={1} title="Rules are blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  let groups;
-  try {
-    groups = await listRuleGroups(context.client);
-  } catch {
-    return (
-      <ErrorState level={1} title="Rule groups could not be loaded">
-        <Link className="text-link" href="/rules">
-          Return to rules
-        </Link>
-      </ErrorState>
-    );
-  }
+const line = (type: string, value: string) => ({
+  type,
+  value,
+  active: true,
+  stopProcessing: false,
+});
+
+/** `?payee=`, `?category=` and `?bill=` prefill the rule from other pages. */
+export default async function NewRulePage({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
+  const { client } = await openPage();
+  const params = await searchParams;
+  const [groups, names] = await Promise.all([
+    listRuleGroups(client),
+    ruleNames(client),
+  ]);
+  const payee = one(params.payee) ?? "";
+  const category = one(params.category) ?? "";
+  const bill = one(params.bill) ?? "";
+  const initial: RuleDraft = {
+    title: payee && category ? `${payee} is ${category}` : bill,
+    description: "",
+    ruleGroupId: groups[0]?.id ?? "",
+    trigger: "store-journal",
+    strict: true,
+    stopProcessing: false,
+    active: true,
+    triggers: [
+      payee
+        ? line("destination_account_is", payee)
+        : line("description_contains", bill),
+    ],
+    actions: [
+      bill ? line("link_to_bill", bill) : line("set_category", category),
+    ],
+  };
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">New rule</p>
-        <h1>Create rule</h1>
-        <p className="lede">
-          Triggers and actions use Firefly 6.7.9 rule vocabulary. Save first;
-          test and execute from the rule detail.
-        </p>
-        <RuleForm groups={groups} />
-        <p className="muted-note">
-          <Link className="text-link" href="/rules">
-            Back to rules
-          </Link>
-        </p>
+    <div className="k-page k-narrow">
+      <PageHead
+        title="Add rule"
+        lede="Rules sort new transactions for you."
+        back={{ href: "/rules", label: "Rules" }}
+      />
+      <section className="k-card">
+        <RuleEditor id={null} initial={initial} groups={groups} names={names} />
       </section>
     </div>
   );

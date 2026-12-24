@@ -27,8 +27,6 @@ function draft(overrides = {}) {
     monthlyPaymentDate: "",
     liabilityType: "",
     liabilityDirection: "",
-    liabilityAmount: "",
-    liabilityStartDate: "",
     interest: "",
     interestPeriod: "",
     ...overrides,
@@ -39,7 +37,7 @@ test("asset accounts require a supported role", () => {
   assert.equal(validateAccountDraft(draft()).ok, true);
   const invalid = validateAccountDraft(draft({ accountRole: "nope" }));
   assert.equal(invalid.ok, false);
-  assert.match(invalid.errors.accountRole, /asset role/);
+  assert.match(invalid.errors.accountRole, /kind|type/i);
 });
 
 test("credit cards and liabilities enforce conditional fields", () => {
@@ -85,20 +83,6 @@ test("opening balance and date must be provided together", () => {
     ).ok,
     true,
   );
-  assert.equal(
-    validateAccountDraft(
-      draft({
-        liabilityAmount: "100",
-        liabilityStartDate: "",
-        type: "liability",
-        liabilityType: "loan",
-        liabilityDirection: "debit",
-        interest: "5",
-        interestPeriod: "monthly",
-      }),
-    ).ok,
-    false,
-  );
 });
 
 test("payload includes only conditional fields for the account type", () => {
@@ -127,6 +111,14 @@ test("payload includes only conditional fields for the account type", () => {
   assert.equal(liability.liability_type, "loan");
   assert.equal(liability.liability_direction, "debit");
   assert.equal(liability.interest, "4.5");
+});
+
+test("an emptied field is cleared while editing and left out when adding", () => {
+  assert.equal("notes" in accountPayload(draft()), false);
+  const edited = accountPayload(draft(), true);
+  assert.equal(edited.notes, "");
+  assert.equal(edited.iban, "");
+  assert.equal(edited.opening_balance, "");
 });
 
 test("account list and detail mapping preserve balances and metadata", () => {
@@ -160,7 +152,7 @@ test("account list and detail mapping preserve balances and metadata", () => {
   assert.equal(list.total, 4);
   assert.equal(mapSingleAccount({ data: payload.data[0] })?.id, "3");
   assert.equal(
-    accountTypeLabel("asset", "ccAsset"),
-    "Asset / Credit card asset",
+    accountTypeLabel({ ...list.accounts[0], role: "ccAsset" }),
+    "Credit card",
   );
 });

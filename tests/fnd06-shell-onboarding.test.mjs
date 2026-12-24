@@ -12,10 +12,8 @@ import {
 } from "../src/lib/appearance.ts";
 import {
   ALL_NAV_LINKS,
-  BOTTOM_NAV_LINKS,
-  NAV_GROUPS,
+  activeNavId,
   findNavLinkByPath,
-  findNavLinkBySegment,
 } from "../src/lib/nav.ts";
 import {
   DEFAULT_ACCOUNT_CHOICES,
@@ -84,49 +82,16 @@ test("appearance theme resolution follows system preference", () => {
   assert.equal(APPEARANCE_STORAGE_KEY, "ff.appearance");
 });
 
-test("navigation manifest has unique links and honest planned states", () => {
+test("every page is reachable once and settings pages light up Settings", () => {
   const ids = ALL_NAV_LINKS.map((link) => link.id);
   const hrefs = ALL_NAV_LINKS.map((link) => link.href);
   assert.equal(new Set(ids).size, ids.length);
   assert.equal(new Set(hrefs).size, hrefs.length);
-  assert.ok(BOTTOM_NAV_LINKS.every((link) => ids.includes(link.id)));
-  assert.ok(NAV_GROUPS.length >= 4);
   assert.equal(findNavLinkByPath("/")?.id, "overview");
   assert.equal(findNavLinkByPath("/transactions/42")?.id, "transactions");
-  assert.equal(findNavLinkBySegment("accounts")?.task, "CORE-02");
-  assert.equal(findNavLinkBySegment("unknown-section"), undefined);
-  assert.equal(
-    ALL_NAV_LINKS.filter((link) => link.status === "available").every((link) =>
-      [
-        "overview",
-        "assistant",
-        "settings",
-        "help",
-        "search",
-        "accounts",
-        "transactions",
-        "link-types",
-        "budgets",
-        "subscriptions",
-        "piggy-banks",
-        "categories",
-        "attachments",
-        "insights",
-        "rules",
-        "recurrences",
-        "webhooks",
-        "export",
-        "preferences",
-        "maintenance",
-        "currencies",
-        "administration",
-        "users",
-        "reports",
-        "notifications",
-      ].includes(link.id),
-    ),
-    true,
-  );
+  assert.equal(findNavLinkByPath("/nope"), undefined);
+  assert.equal(activeNavId("/budgets/1"), "budgets");
+  assert.equal(activeNavId("/currencies"), "settings");
 });
 
 test("setup validation requires a currency and unique account names", () => {

@@ -1,33 +1,49 @@
-import Link from "next/link";
-import {
-  DestroyForm,
-  PurgeForm,
-} from "@/features/maintenance/maintenance-forms";
-import { PageHeader } from "@/components/ui/primitives";
-export const dynamic = "force-dynamic";
-export default function MaintenancePage() {
+import type { Metadata } from "next";
+import { CardHead, Notice, PageHead } from "@/components/kit/page";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { DestroyForm, PurgeForm } from "@/features/settings/forms";
+import { openPage } from "@/lib/page-context";
+
+export const metadata: Metadata = { title: "Delete data" };
+
+export default async function MaintenancePage() {
+  await openPage();
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Maintenance"
-        title="Destructive data maintenance"
-        lede="These operations permanently change or remove financial data. Type the exact confirmation phrase and review the backend warning before proceeding."
+    <div className="k-page k-narrow">
+      <PageHead
+        title="Delete data"
+        back={{ href: "/settings", label: "Settings" }}
       />
-      <section className="panel">
-        <h2>Delete a data family</h2>
-        <DestroyForm />
+      <Notice tone="warn">
+        Neither of these can be undone. <a href="/export">Export first</a> if
+        you may want something back.
+      </Notice>
+      <section className="k-card">
+        <CardHead
+          title="Delete everything of one kind"
+          note="All budgets, all tags, all rules and so on. Transactions stay."
+        />
+        <SheetButton
+          label="Choose what to delete"
+          icon="trash"
+          className="k-btn k-btn--danger"
+        >
+          <DestroyForm />
+        </SheetButton>
       </section>
-      <section className="panel">
-        <h2>Purge soft-deleted records</h2>
-        <PurgeForm />
-        <p className="muted-note">
-          Bulk transaction editing and batch finish are not exposed here because
-          their selection workflow is unsupported (GAP-06); use individual
-          transaction edits.
-        </p>
-        <Link className="text-link" href="/settings">
-          Back to settings
-        </Link>
+      <section className="k-card">
+        <CardHead
+          title="Clear out deleted items"
+          note="Firefly III keeps what you delete in its database. This removes it for good."
+        />
+        <SheetButton
+          label="Clear out"
+          title="Clear out deleted items"
+          icon="trash"
+          className="k-btn k-btn--danger"
+        >
+          <PurgeForm />
+        </SheetButton>
       </section>
     </div>
   );

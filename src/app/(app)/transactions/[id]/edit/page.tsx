@@ -1,14 +1,13 @@
-import Link from "next/link";
-import { notFound } from "next/navigation";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import {
-  getTransactionGroup,
-  loadEditorOptions,
-} from "@/features/transactions/service";
-import { TransactionForm } from "@/features/transactions/transaction-form";
-import { ErrorState } from "@/components/shell/states";
+import type { Metadata } from "next";
+import { notFound, redirect } from "next/navigation";
+import { Notice, PageHead } from "@/components/kit/page";
+import { draftFromGroup } from "@/features/entry/draft";
+import { EntryPage } from "@/features/entry/entry-page";
+import { loadEntryOptions } from "@/features/entry/server";
+import { getTransactionGroup } from "@/features/transactions/service";
+import { openPage } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Edit transaction" };
 
 export default async function EditTransactionPage({
   params,
@@ -17,57 +16,54 @@ export default async function EditTransactionPage({
 }) {
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context) {
-    return (
-      <ErrorState level={1} title="Connect to edit transactions">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  }
-  if (context.compatibility.status !== "verified") {
-    return (
-      <ErrorState level={1} title="Transaction editing is blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  }
-
-  let group;
-  let options;
-  try {
-    [group, options] = await Promise.all([
-      getTransactionGroup(context.client, id),
-      loadEditorOptions(context.client),
-    ]);
-  } catch {
-    return (
-      <ErrorState level={1} title="Transaction could not be loaded">
-        <Link className="text-link" href="/transactions">
-          Return to transactions
-        </Link>
-      </ErrorState>
-    );
-  }
+  const { client } = await openPage();
+  const [options, group] = await Promise.all([
+    loadEntryOptions(client),
+    getTransactionGroup(client, id),
+  ]);
   if (!group) notFound();
+  const initial = draftFromGroup(group);
+  if (!initial) redirect(`/transactions/${id}`);
+  // Archived accounts are not offered for new entries but must stay selectable.
+  const own = initial.type === "deposit" ? "destination" : "source";
+  const missing = group.journals.flatMap((row) => [
+    { id: row[`${own}Id`], name: row[`${own}Name`] },
+    ...(initial.type === "transfer"
+      ? [{ id: row.destinationId, name: row.destinationName }]
+      : []),
+  ]);
+  for (const account of missing)
+    if (!options.accounts.some((item) => item.id === account.id))
+      options.accounts = [
+        ...options.accounts,
+        {
+          ...account,
+          type: "asset",
+          role: null,
+          balance: "0",
+          currencyCode: initial.currencyCode,
+          decimalPlaces: group.journals[0].decimalPlaces,
+        },
+      ];
 
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">Edit transaction group {group.id}</p>
-        <h1>{group.title}</h1>
-        <p className="lede">
-          Every retained split is sent with its journal identity. Removing a
-          split from this form intentionally deletes it on save.
-        </p>
-        <TransactionForm mode="edit" group={group} options={options} />
-        <p className="muted-note">
-          <Link className="text-link" href={`/transactions/${group.id}`}>
-            Cancel and return to the transaction
-          </Link>
-        </p>
+    <div className="k-page k-narrow">
+      <PageHead
+        title="Edit transaction"
+        back={{ href: `/transactions/${id}`, label: group.title }}
+      />
+      {group.journals.some((row) => row.reconciled) ? (
+        <Notice icon="lock">
+          This transaction is reconciled with a bank statement. Changing the
+          amount, date or account can make that statement stop matching.
+        </Notice>
+      ) : null}
+      <section className="k-card">
+        <EntryPage
+          options={options}
+          initial={initial}
+          back={`/transactions/${id}`}
+        />
       </section>
     </div>
   );

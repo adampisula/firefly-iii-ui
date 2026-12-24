@@ -39,10 +39,6 @@ export interface AssistantMessageView {
   toolEvents: AssistantToolEventView[];
 }
 
-export interface AssistantConversationView extends AssistantConversationSummaryView {
-  messages: AssistantMessageView[];
-}
-
 export interface AssistantApprovalView {
   approvalId: string;
   operation: string;

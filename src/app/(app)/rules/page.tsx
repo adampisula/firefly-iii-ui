@@ -1,160 +1,129 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { listRuleGroups, listRules } from "@/features/rules/service";
+import { Empty, PageHead } from "@/components/kit/page";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { Icon } from "@/components/ui/icon";
+import { DeleteRuleGroup, RuleGroupForm } from "@/features/rules/rule-editor";
 import {
-  ExpressionValidator,
-  RuleGroupForm,
-} from "@/features/rules/rule-forms";
-import { ErrorState, PermissionState } from "@/components/shell/states";
-import { PageHeader, Status } from "@/components/ui/primitives";
+  listRuleGroups,
+  listRules,
+  RULE_ACTIONS,
+  RULE_TRIGGERS,
+  ruleChoice,
+  type RuleChoice,
+  type RuleRecord,
+} from "@/features/rules/service";
+import { openPage } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Rules" };
+
+function phrase(
+  choices: readonly RuleChoice[],
+  row: { type: string; value: string; prohibited?: boolean },
+): string {
+  const choice = ruleChoice(choices, row.type);
+  const label = choice.label.charAt(0).toLowerCase() + choice.label.slice(1);
+  return `${row.prohibited ? "not: " : ""}${label}${choice.value === "none" ? "" : ` “${row.value}”`}`;
+}
+
+function describe(rule: RuleRecord): string {
+  const when = rule.triggers
+    .map((row) => phrase(RULE_TRIGGERS, row))
+    .join(rule.strict ? " and " : " or ");
+  const then = rule.actions.map((row) => phrase(RULE_ACTIONS, row)).join(", ");
+  return `If ${when}: ${then}`;
+}
 
 export default async function RulesPage() {
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <div className="page-stack">
-        <section className="panel">
-          <p className="eyebrow">Rules</p>
-          <h1>Connect to manage rules</h1>
-          <Link className="button-link" href="/">
-            Connect account
-          </Link>
-        </section>
-      </div>
-    );
-  if (context.compatibility.status !== "verified")
-    return (
-      <ErrorState level={1} title="Rules are blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  let groups;
-  let rules;
-  try {
-    [groups, rules] = await Promise.all([
-      listRuleGroups(context.client),
-      listRules(context.client),
-    ]);
-  } catch {
-    return (
-      <ErrorState level={1} title="Rules could not be loaded">
-        <p>Check the connection.</p>
-      </ErrorState>
-    );
-  }
+  const { client } = await openPage();
+  const [groups, rules] = await Promise.all([
+    listRuleGroups(client),
+    listRules(client),
+  ]);
+  const add = (
+    <Link className="k-btn" href="/rules/new">
+      <Icon name="plus" size={17} />
+      Add rule
+    </Link>
+  );
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Rules"
-        title="Rules and rule groups"
-        lede="Trigger/action rules and manual execution. Rules can change financial data; execution requires explicit confirmation."
-        actions={
-          <Link className="button-link" href="/rules/new">
-            Create rule
-          </Link>
-        }
-      />
-      <section className="panel">
-        <h2>Rule groups</h2>
-        {groups.length === 0 ? (
-          <PermissionState title="No rule groups">
-            <p>Create one below before creating a rule.</p>
-          </PermissionState>
-        ) : (
-          <div
-            className="table-scroll"
-            tabIndex={0}
-            role="region"
-            aria-label="Rule groups"
-          >
-            <table className="data-table">
-              <caption>Rule groups</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Title</th>
-                  <th scope="col">Order</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {groups.map((group) => (
-                  <tr key={group.id}>
-                    <td>
-                      <Link
-                        className="text-link"
-                        href={`/rules/groups/${group.id}`}
+    <div className="k-page">
+      <PageHead
+        title="Rules"
+        lede="Sort new transactions by themselves, for example by payee."
+      >
+        <SheetButton label="Add group">
+          <RuleGroupForm />
+        </SheetButton>
+        {add}
+      </PageHead>
+      {groups.length === 0 ? (
+        <section className="k-card">
+          <Empty icon="bolt" title="No rules yet" action={add}>
+            Always the same category for the same shop? Let a rule do it.
+          </Empty>
+        </section>
+      ) : (
+        groups.map((group) => {
+          const own = rules.filter((rule) => rule.ruleGroupId === group.id);
+          return (
+            <section className="k-card k-card--flush" key={group.id}>
+              <div className="k-card__head">
+                <div>
+                  <h2>{group.title}</h2>
+                  {group.active ? null : <p>This group is turned off</p>}
+                </div>
+                <div className="k-actions">
+                  <SheetButton
+                    label="Edit"
+                    title={`Edit ${group.title}`}
+                    icon="edit"
+                    className="k-btn k-btn--ghost k-btn--sm"
+                  >
+                    <RuleGroupForm group={group} />
+                  </SheetButton>
+                  <DeleteRuleGroup group={group} />
+                </div>
+              </div>
+              {own.length === 0 ? (
+                <p className="k-hint k-pad">No rules in this group.</p>
+              ) : (
+                <ul className="k-list">
+                  {own.map((rule) => (
+                    <li className="k-item" key={rule.id}>
+                      <span
+                        className="k-ico"
+                        aria-hidden="true"
+                        data-tone={
+                          rule.active && group.active ? "accent" : undefined
+                        }
                       >
-                        {group.title}
-                      </Link>
-                    </td>
-                    <td>{group.order}</td>
-                    <td>
-                      <Status kind={group.active ? "success" : "neutral"}>
-                        {group.active ? "Active" : "Inactive"}
-                      </Status>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-      <section className="panel">
-        <h2>Rules</h2>
-        {rules.length === 0 ? (
-          <PermissionState title="No rules">
-            <p>Create a rule to get started.</p>
-          </PermissionState>
-        ) : (
-          <div
-            className="table-scroll"
-            tabIndex={0}
-            role="region"
-            aria-label="Rules"
-          >
-            <table className="data-table">
-              <caption>Rules</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Title</th>
-                  <th scope="col">Group</th>
-                  <th scope="col">Moment</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rules.map((rule) => (
-                  <tr key={rule.id}>
-                    <td>
-                      <Link className="text-link" href={`/rules/${rule.id}`}>
-                        {rule.title}
-                      </Link>
-                    </td>
-                    <td>{rule.ruleGroupTitle}</td>
-                    <td>{rule.trigger}</td>
-                    <td>
-                      <Status kind={rule.active ? "success" : "neutral"}>
-                        {rule.active ? "Active" : "Inactive"}
-                      </Status>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-      <section className="panel">
-        <h2>Create rule group</h2>
-        <RuleGroupForm />
-      </section>
-      <section className="panel">
-        <h2>Validate an action expression</h2>
-        <ExpressionValidator />
-      </section>
+                        <Icon name="bolt" size={19} />
+                      </span>
+                      <div className="k-item__main">
+                        <Link
+                          className="k-item__title"
+                          href={`/rules/${rule.id}`}
+                        >
+                          {rule.title}
+                        </Link>
+                        <div className="k-item__sub">
+                          <span>{describe(rule)}</span>
+                        </div>
+                      </div>
+                      <div className="k-item__end">
+                        {rule.active ? null : (
+                          <span className="k-badge">Off</span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })
+      )}
     </div>
   );
 }

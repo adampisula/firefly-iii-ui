@@ -8,6 +8,11 @@
   --black: #000000;
   --green: #137a50;
   --mint: #6ee0a1;
+  /* Status only: over budget, overdue, destructive, and "watch this". */
+  --clay: #b3402b;
+  --coral: #ff9b85;
+  --amber: #855600;
+  --honey: #f0c062;
 
   --font:
     "Urbanist", system-ui, -apple-system, "Segoe UI", Helvetica, Arial,
@@ -105,11 +110,7 @@
     var(--glass-base) calc(26% + var(--frost) * 12%),
     transparent
   );
-  --panel: color-mix(
-    in oklab,
-    var(--glass-base) calc(72% + var(--frost) * 16%),
-    transparent
-  );
+  --panel: color-mix(in oklab, var(--white) 88%, transparent);
   --rail: color-mix(
     in oklab,
     var(--glass-base) calc(26% + var(--frost) * 12%),
@@ -148,10 +149,14 @@
   --signal: var(--mint);
   --good: var(--green);
   --good-soft: color-mix(in oklab, var(--green) 10%, transparent);
-  --warn: color-mix(in oklab, var(--black) 68%, var(--grey-500));
-  --warn-soft: color-mix(in oklab, var(--black) 7%, transparent);
-  --bad: var(--black);
-  --bad-soft: color-mix(in oklab, var(--black) 8%, transparent);
+  --warn: var(--amber);
+  --warn-soft: color-mix(in oklab, var(--amber) 11%, transparent);
+  --bad: var(--clay);
+  --bad-soft: color-mix(in oklab, var(--clay) 10%, transparent);
+  --hover: color-mix(in oklab, var(--black) 4%, transparent);
+  --track: color-mix(in oklab, var(--black) 9%, transparent);
+  --field: var(--white);
+  --compare: color-mix(in oklab, var(--grey-500) 72%, var(--white));
   --info: color-mix(in oklab, var(--green) 62%, var(--black));
   --info-soft: color-mix(in oklab, var(--green) 8%, transparent);
 
@@ -201,18 +206,19 @@
     var(--glass-base) calc(18% + var(--frost) * 12%),
     transparent
   );
-  --panel: color-mix(
-    in oklab,
-    var(--glass-base) calc(58% + var(--frost) * 20%),
-    transparent
-  );
+  --panel: color-mix(in oklab, var(--raised) 84%, transparent);
   --rail: color-mix(
     in oklab,
     var(--glass-base) calc(10% + var(--frost) * 10%),
     transparent
   );
-  --card-opaque: color-mix(in oklab, var(--black) 88%, var(--green));
-  --panel-opaque: color-mix(in oklab, var(--black) 92%, var(--green));
+  --raised: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--black) 84%, var(--white)) 88%,
+    var(--green)
+  );
+  --card-opaque: var(--raised);
+  --panel-opaque: var(--raised);
   --rail-opaque: color-mix(in oklab, var(--black) 94%, var(--green));
   --ink: var(--white);
   --ink-2: color-mix(in oklab, var(--white) 86%, var(--grey-500));
@@ -239,10 +245,14 @@
   --accent-glow: color-mix(in oklab, var(--accent-base) 28%, transparent);
   --good: var(--mint);
   --good-soft: color-mix(in oklab, var(--mint) 12%, transparent);
-  --warn: color-mix(in oklab, var(--white) 78%, var(--grey-500));
-  --warn-soft: color-mix(in oklab, var(--white) 8%, transparent);
-  --bad: var(--white);
-  --bad-soft: color-mix(in oklab, var(--white) 9%, transparent);
+  --warn: var(--honey);
+  --warn-soft: color-mix(in oklab, var(--honey) 14%, transparent);
+  --bad: var(--coral);
+  --bad-soft: color-mix(in oklab, var(--coral) 14%, transparent);
+  --hover: color-mix(in oklab, var(--white) 5%, transparent);
+  --track: color-mix(in oklab, var(--white) 11%, transparent);
+  --field: color-mix(in oklab, var(--black) 92%, var(--green));
+  --compare: color-mix(in oklab, var(--grey-500) 82%, var(--black));
   --info: color-mix(in oklab, var(--mint) 72%, var(--white));
   --info-soft: color-mix(in oklab, var(--mint) 9%, transparent);
   --c1: color-mix(in oklab, var(--mint) 88%, var(--white));
@@ -293,18 +303,19 @@
       var(--glass-base) calc(18% + var(--frost) * 12%),
       transparent
     );
-    --panel: color-mix(
-      in oklab,
-      var(--glass-base) calc(58% + var(--frost) * 20%),
-      transparent
-    );
+    --panel: color-mix(in oklab, var(--raised) 84%, transparent);
     --rail: color-mix(
       in oklab,
       var(--glass-base) calc(10% + var(--frost) * 10%),
       transparent
     );
-    --card-opaque: color-mix(in oklab, var(--black) 88%, var(--green));
-    --panel-opaque: color-mix(in oklab, var(--black) 92%, var(--green));
+    --raised: color-mix(
+      in oklab,
+      color-mix(in oklab, var(--black) 84%, var(--white)) 88%,
+      var(--green)
+    );
+    --card-opaque: var(--raised);
+    --panel-opaque: var(--raised);
     --rail-opaque: color-mix(in oklab, var(--black) 94%, var(--green));
     --ink: var(--white);
     --ink-2: color-mix(in oklab, var(--white) 86%, var(--grey-500));
@@ -331,10 +342,14 @@
     --accent-glow: color-mix(in oklab, var(--accent-base) 28%, transparent);
     --good: var(--mint);
     --good-soft: color-mix(in oklab, var(--mint) 12%, transparent);
-    --warn: color-mix(in oklab, var(--white) 78%, var(--grey-500));
-    --warn-soft: color-mix(in oklab, var(--white) 8%, transparent);
-    --bad: var(--white);
-    --bad-soft: color-mix(in oklab, var(--white) 9%, transparent);
+    --warn: var(--honey);
+    --warn-soft: color-mix(in oklab, var(--honey) 14%, transparent);
+    --bad: var(--coral);
+    --bad-soft: color-mix(in oklab, var(--coral) 14%, transparent);
+    --hover: color-mix(in oklab, var(--white) 5%, transparent);
+    --track: color-mix(in oklab, var(--white) 11%, transparent);
+    --field: color-mix(in oklab, var(--black) 92%, var(--green));
+    --compare: color-mix(in oklab, var(--grey-500) 82%, var(--black));
     --info: color-mix(in oklab, var(--mint) 72%, var(--white));
     --info-soft: color-mix(in oklab, var(--mint) 9%, transparent);
     --c1: color-mix(in oklab, var(--mint) 88%, var(--white));

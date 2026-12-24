@@ -36,7 +36,13 @@ function decimalParts(value: string): {
 
 export function decimalToUnits(value: string, decimalPlaces: number): bigint {
   validatePlaces(decimalPlaces);
-  const { negative, whole, fraction } = decimalParts(value);
+  const parts = decimalParts(value);
+  const { negative, whole } = parts;
+  // Firefly pads stored amounts to 12 places ("23.400000000000"). Zeros past
+  // the currency precision carry no value; any other digit still does.
+  const fraction =
+    parts.fraction.slice(0, decimalPlaces) +
+    parts.fraction.slice(decimalPlaces).replace(/0+$/, "");
   if (fraction.length > decimalPlaces) {
     throw new RangeError(
       `Amount has more than ${decimalPlaces} decimal places.`,
@@ -59,115 +65,39 @@ export function unitsToDecimal(units: bigint, decimalPlaces: number): string {
   return `${negative ? "-" : ""}${whole}.${fraction}`;
 }
 
-export function normalizeDecimal(value: string, decimalPlaces: number): string {
-  return unitsToDecimal(decimalToUnits(value, decimalPlaces), decimalPlaces);
-}
-
-export function sumMoney(values: readonly MoneyValue[]): MoneyValue {
-  if (values.length === 0)
-    throw new RangeError("At least one money value is required.");
-  const { code, decimalPlaces } = values[0];
-  let total = 0n;
-
-  for (const value of values) {
-    if (value.code !== code || value.decimalPlaces !== decimalPlaces) {
-      throw new TypeError(
-        "Money values must use the same currency and precision.",
-      );
-    }
-    total += decimalToUnits(value.amount, decimalPlaces);
-  }
-
-  return { code, decimalPlaces, amount: unitsToDecimal(total, decimalPlaces) };
-}
-
-function localizedDigits(locale: string): Map<string, string> {
-  const formatter = new Intl.NumberFormat(locale, { useGrouping: false });
-  return new Map(
-    Array.from({ length: 10 }, (_, digit) => [
-      formatter.format(BigInt(digit)),
-      String(digit),
-    ]),
-  );
-}
-
-export function parseLocalizedDecimal(
-  input: string,
-  locale: string,
-  decimalPlaces: number,
-): string {
+/** Rounds half away from zero. For display and totals only, never for writes. */
+export function roundDecimal(value: string, decimalPlaces: number): string {
   validatePlaces(decimalPlaces);
-  const integerFormatter = new Intl.NumberFormat(locale, {
-    useGrouping: true,
-    maximumFractionDigits: 0,
-  });
-  const groupParts =
-    integerFormatter.formatToParts(123456789012345678901234567890n);
-  const group = groupParts.find((part) => part.type === "group")?.value;
-  const groupWidths = groupParts
-    .filter((part) => part.type === "integer")
-    .map((part) => [...part.value].length)
-    .reverse();
-  const decimalFormatter = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-  });
-  const decimal =
-    decimalFormatter.formatToParts(1n).find((part) => part.type === "decimal")
-      ?.value ?? ".";
-  const minus =
-    integerFormatter
-      .formatToParts(-1n)
-      .find((part) => part.type === "minusSign")?.value ?? "-";
-  const digits = localizedDigits(locale);
-
-  let normalized = input.trim();
-  for (const [localized, ascii] of digits)
-    normalized = normalized.replaceAll(localized, ascii);
-  let sign = "";
-  if (normalized.startsWith(minus)) {
-    sign = "-";
-    normalized = normalized.slice(minus.length);
-  } else if (normalized.startsWith("+")) {
-    normalized = normalized.slice(1);
-  }
-
-  const decimalParts = normalized.split(decimal);
-  if (decimalParts.length > 2)
-    throw new TypeError("Enter a valid decimal amount.");
-  let whole = decimalParts[0];
-  const fraction = decimalParts[1] ?? "";
-
-  if (group && whole.includes(group)) {
-    const groups = whole.split(group);
-    if (groups.some((part) => !/^\d+$/.test(part))) {
-      throw new TypeError("Enter a valid decimal amount.");
-    }
-    for (let offset = 0; offset < groups.length - 1; offset += 1) {
-      const expectedWidth =
-        groupWidths[Math.min(offset, groupWidths.length - 1)];
-      const actualWidth = [...groups[groups.length - 1 - offset]].length;
-      if (actualWidth !== expectedWidth)
-        throw new TypeError("Enter a valid decimal amount.");
-    }
-    const firstWidth =
-      groupWidths[Math.min(groups.length - 1, groupWidths.length - 1)];
-    if ([...groups[0]].length < 1 || [...groups[0]].length > firstWidth) {
-      throw new TypeError("Enter a valid decimal amount.");
-    }
-    whole = groups.join("");
-  }
-
-  if (
-    !/^\d*$/.test(whole) ||
-    !/^\d*$/.test(fraction) ||
-    (!whole && !fraction)
-  ) {
-    throw new TypeError("Enter a valid decimal amount.");
-  }
-  return normalizeDecimal(
-    `${sign}${whole || "0"}${decimalParts.length === 2 ? `.${fraction}` : ""}`,
-    decimalPlaces,
+  const { negative, whole, fraction } = decimalParts(value);
+  let units = BigInt(
+    whole + fraction.slice(0, decimalPlaces).padEnd(decimalPlaces, "0"),
   );
+  if ((fraction[decimalPlaces] ?? "0") >= "5") units += 1n;
+  return unitsToDecimal(negative ? -units : units, decimalPlaces);
+}
+
+/** Adds same-currency amounts exactly; returns "0" for an empty list. */
+export function addAmounts(amounts: readonly string[], places: number): string {
+  return unitsToDecimal(
+    amounts.reduce(
+      (total, amount) =>
+        total + decimalToUnits(roundDecimal(amount || "0", places), places),
+      0n,
+    ),
+    places,
+  );
+}
+
+export function negate(value: string): string {
+  const trimmed = value.trim();
+  if (/^[+-]?0*(?:\.0*)?$/.test(trimmed)) return trimmed.replace(/^[+-]/, "");
+  return trimmed.startsWith("-")
+    ? trimmed.slice(1)
+    : `-${trimmed.replace(/^\+/, "")}`;
+}
+
+export function absolute(value: string): string {
+  return value.trim().replace(/^[+-]/, "");
 }
 
 export function formatMoney(value: MoneyValue, locale: string): string {
@@ -175,7 +105,10 @@ export function formatMoney(value: MoneyValue, locale: string): string {
   if (!/^[A-Z]{3}$/.test(value.code))
     throw new TypeError("Currency code must be a three-letter ISO code.");
 
-  const units = decimalToUnits(value.amount, value.decimalPlaces);
+  const units = decimalToUnits(
+    roundDecimal(value.amount, value.decimalPlaces),
+    value.decimalPlaces,
+  );
   const negative = units < 0n;
   const absolute = negative ? -units : units;
   const scale = 10n ** BigInt(value.decimalPlaces);
@@ -208,4 +141,11 @@ export function formatMoney(value: MoneyValue, locale: string): string {
       return part.value;
     })
     .join("");
+}
+
+/** An amount as someone would type it: "75.000000000000" → "75", "12.5" → "12.50". */
+export function tidyAmount(value: string): string {
+  const match = /^(-?\d+)\.(\d*?)0*$/.exec(value);
+  if (!match) return value;
+  return match[2] ? `${match[1]}.${match[2].padEnd(2, "0")}` : match[1];
 }

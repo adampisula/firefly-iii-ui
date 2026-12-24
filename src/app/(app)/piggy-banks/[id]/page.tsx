@@ -1,169 +1,174 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { getPiggyBank, getPiggyEvents } from "@/features/piggy-banks/service";
+import { TrendChart } from "@/components/kit/charts";
+import { CardHead, Meter, PageHead } from "@/components/kit/page";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { MoneyDisplay } from "@/components/kit/money";
+import { listObjectGroups } from "@/features/classification/service";
 import {
-  DeletePiggyDialog,
-  PiggyForm,
-} from "@/features/piggy-banks/piggy-forms";
-import { ErrorState, PermissionState } from "@/components/shell/states";
-import { MoneyDisplay } from "@/components/ui/primitives";
+  DeleteGoal,
+  GoalForm,
+  MoveMoneyForm,
+} from "@/features/piggy-banks/goal-form";
+import { getPiggyBank, getPiggyEvents } from "@/features/piggy-banks/service";
+import { addAmounts } from "@/lib/finance/decimal";
+import { openPage, settle } from "@/lib/page-context";
+import { friendlyDay, longDay } from "@/lib/period";
 
-import { formatDisplayDate } from "@/lib/finance/dates";
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Savings goal" };
 
-function mapCurrencies(
-  payload: unknown,
-): { code: string; name: string; default?: boolean }[] {
-  if (typeof payload !== "object" || payload === null) return [];
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return [];
-  return data.flatMap((value) => {
-    if (typeof value !== "object" || value === null) return [];
-    const attributes = (value as { attributes?: unknown }).attributes;
-    if (typeof attributes !== "object" || attributes === null) return [];
-    const record = attributes as Record<string, unknown>;
-    const code = typeof record.code === "string" ? record.code : "";
-    const name = typeof record.name === "string" ? record.name : "";
-    const isDefault = record.default === true || record.primary === true;
-    return code && name ? [{ code, name, default: isDefault }] : [];
-  });
-}
-
-function mapAccounts(
-  payload: unknown,
-): { id: string; name: string; type: string }[] {
-  if (typeof payload !== "object" || payload === null) return [];
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return [];
-  return data.flatMap((value) => {
-    if (typeof value !== "object" || value === null) return [];
-    const resource = value as { id?: unknown; attributes?: unknown };
-    const attributes = (resource.attributes ?? {}) as Record<string, unknown>;
-    const id = typeof resource.id === "string" ? resource.id : "";
-    const name = typeof attributes.name === "string" ? attributes.name : "";
-    const type = typeof attributes.type === "string" ? attributes.type : "";
-    return id && name && (type === "asset" || type === "liability")
-      ? [{ id, name, type }]
-      : [];
-  });
-}
-
-export default async function PiggyDetailPage({
+export default async function GoalPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <ErrorState level={1} title="Connect to view this savings goal">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  if (context.compatibility.status !== "verified")
-    return (
-      <ErrorState level={1} title="Savings goals are blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  let piggy;
-  let events;
-  let accounts: { id: string; name: string; type: string }[] = [];
-  let currencies: { code: string; name: string; default?: boolean }[] = [];
-  try {
-    let currencyData;
-    [piggy, events, accounts, currencyData] = await Promise.all([
-      getPiggyBank(context.client, id),
-      getPiggyEvents(context.client, id),
-      context.client
-        .request("accounts.index", { query: { limit: 100 } })
-        .then((response) => mapAccounts(response.data)),
-      context.client.request("currencies.index", { query: { limit: 100 } }),
-    ]);
-    currencies = mapCurrencies(currencyData.data);
-  } catch {
-    return (
-      <ErrorState level={1} title="Savings goal could not be loaded">
-        <Link className="text-link" href="/piggy-banks">
-          Return to savings goals
-        </Link>
-      </ErrorState>
-    );
+  const { client, today } = await openPage();
+  const [goal, events, groups] = await Promise.all([
+    getPiggyBank(client, id),
+    settle(getPiggyEvents(client, id), []),
+    settle(listObjectGroups(client), []),
+  ]);
+  if (!goal) notFound();
+  const target = Number(goal.targetAmount);
+  const ratio = target > 0 ? Number(goal.currentAmount) / target : null;
+  const money = (amount: string, signed = false) => (
+    <MoneyDisplay
+      amount={amount}
+      currency={goal.currencyCode}
+      decimalPlaces={goal.decimalPlaces}
+      signed={signed}
+    />
+  );
+  // Savings per day, oldest first, ending with today's amount.
+  const byDay = new Map<string, string>();
+  let total = "0";
+  for (const event of [...events].reverse()) {
+    total = addAmounts([total, event.amount], goal.decimalPlaces);
+    if (event.date) byDay.set(event.date.slice(0, 10), total);
   }
-  if (!piggy) notFound();
+  if (byDay.size > 0) byDay.set(today, goal.currentAmount);
+  const points = [...byDay].map(([date, value]) => ({ date, value }));
+
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">Savings goal {piggy.id}</p>
-        <h1>{piggy.name}</h1>
-        <p>
-          {piggy.percentage !== null
-            ? `${piggy.percentage}% complete`
-            : "Progress not reported"}{" "}
-          · {piggy.objectGroupTitle ?? "Ungrouped"}
-        </p>
-        <div className="button-row">
-          <DeletePiggyDialog id={piggy.id} name={piggy.name} />
-          <Link className="text-link" href="/piggy-banks">
-            Back to savings goals
-          </Link>
-        </div>
-      </section>
-      <section className="panel">
-        <h2>Account allocations</h2>
-        <ul className="link-list">
-          {piggy.accounts.map((account) => (
-            <li key={account.accountId}>
-              {account.name} ·{" "}
-              <MoneyDisplay
-                amount={account.currentAmount}
-                currency={account.currencyCode}
-                decimalPlaces={account.decimalPlaces}
-              />
-            </li>
-          ))}
-        </ul>
-        <p className="muted-note">
-          Editing below sets the primary allocation. Additional account
-          allocations are preserved.
-        </p>
-      </section>
-      <section className="panel">
-        <h2>Event history</h2>
-        {events.length === 0 ? (
-          <p className="muted-note">No events reported.</p>
-        ) : (
-          <ul className="journal-list">
-            {events.map((event) => (
-              <li key={event.id}>
-                {event.date ? formatDisplayDate(event.date) : "No date"} ·
-                amount {event.amount}
-                {event.journalId ? ` · journal ${event.journalId}` : ""}
-              </li>
+    <div className="k-page">
+      <PageHead
+        title={goal.name}
+        lede={goal.targetDate ? `By ${longDay(goal.targetDate)}` : undefined}
+        back={{ href: "/piggy-banks", label: "Savings goals" }}
+      >
+        <SheetButton
+          label="Add money"
+          title={`Add to ${goal.name}`}
+          className="k-btn k-btn--primary"
+        >
+          <MoveMoneyForm goal={goal} />
+        </SheetButton>
+        {Number(goal.currentAmount) > 0 ? (
+          <SheetButton
+            label="Take out"
+            title={`Take out of ${goal.name}`}
+            icon="minus"
+          >
+            <MoveMoneyForm goal={goal} out />
+          </SheetButton>
+        ) : null}
+        <SheetButton label="Edit" title="Edit goal" icon="edit">
+          <GoalForm
+            goal={goal}
+            accounts={[]}
+            groups={groups.map((group) => group.title)}
+            today={today}
+          />
+        </SheetButton>
+        <DeleteGoal id={id} name={goal.name} />
+      </PageHead>
+
+      <div className="k-grid k-grid--2">
+        <section className="k-card k-form">
+          <div className="k-figure">
+            <span>Saved</span>
+            <strong className="k-hero k-num">
+              {money(goal.currentAmount)}
+            </strong>
+            {ratio === null ? null : (
+              <small>
+                {ratio >= 1 ? (
+                  "Goal reached"
+                ) : (
+                  <>
+                    {money(goal.leftToSave ?? "0")} to go of{" "}
+                    {money(goal.targetAmount)}
+                  </>
+                )}
+              </small>
+            )}
+          </div>
+          {ratio === null ? null : (
+            <Meter ratio={ratio} label={`${goal.name} saved`} />
+          )}
+          {points.length > 2 ? (
+            <TrendChart
+              points={points}
+              currency={goal.currencyCode}
+              decimalPlaces={goal.decimalPlaces}
+              label="Saved over time"
+              height={170}
+            />
+          ) : null}
+          <dl className="k-facts">
+            {Number(goal.savePerMonth) > 0 && (ratio ?? 1) < 1 ? (
+              <div>
+                <dt>To make it in time</dt>
+                <dd>{money(goal.savePerMonth ?? "0")} a month</dd>
+              </div>
+            ) : null}
+            {goal.accounts.map((account) => (
+              <div key={account.accountId}>
+                <dt>
+                  In{" "}
+                  <Link href={`/accounts/${account.accountId}`}>
+                    {account.name}
+                  </Link>
+                </dt>
+                <dd className="k-num">{money(account.currentAmount || "0")}</dd>
+              </div>
             ))}
-          </ul>
-        )}
-        <p className="muted-note">
-          History chart rendering is not implemented; event data is read-only.
-        </p>
-      </section>
-      <section className="panel">
-        <PermissionState title="Reset history unavailable">
-          <p>
-            Firefly 6.7.9 exposes no reset-history API. The action remains a
-            GAP-06 residual and is not simulated.
-          </p>
-        </PermissionState>
-      </section>
-      <section className="panel">
-        <h2>Edit savings goal</h2>
-        <PiggyForm piggy={piggy} accounts={accounts} currencies={currencies} />
-      </section>
+            {goal.objectGroupTitle ? (
+              <div>
+                <dt>Group</dt>
+                <dd>{goal.objectGroupTitle}</dd>
+              </div>
+            ) : null}
+          </dl>
+          {goal.notes ? <p className="k-pre">{goal.notes}</p> : null}
+        </section>
+        <section className="k-card">
+          <CardHead title="History" />
+          {events.length === 0 ? (
+            <p className="k-hint">No money was added or taken out yet.</p>
+          ) : (
+            <ul className="k-list k-lines">
+              {events.slice(0, 30).map((event) => (
+                <li key={event.id}>
+                  <span>
+                    {event.date ? friendlyDay(event.date, today) : "No date"}
+                  </span>
+                  <strong
+                    className={
+                      event.amount.startsWith("-") ? "k-num" : "k-num k-pos"
+                    }
+                  >
+                    {money(event.amount, true)}
+                  </strong>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

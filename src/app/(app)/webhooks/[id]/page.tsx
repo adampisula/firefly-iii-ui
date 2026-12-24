@@ -1,113 +1,88 @@
-import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getSessionApiContext } from "@/lib/auth/api-context";
+import { CardHead, PageHead } from "@/components/kit/page";
+import { Icon } from "@/components/ui/icon";
+import { DeleteWebhook, SendWebhook } from "@/features/settings/forms";
 import {
   getWebhook,
   listAttempts,
   listMessages,
 } from "@/features/webhooks/service";
-import {
-  DeleteWebhook,
-  SecretReveal,
-  SubmitWebhookForm,
-} from "@/features/webhooks/webhook-forms";
-import { ErrorState } from "@/components/shell/states";
-import { Status } from "@/components/ui/primitives";
+import { openPage, settle } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Webhook" };
 
-export default async function WebhookDetailPage({
+const when = (stamp: string | null) =>
+  stamp ? stamp.slice(0, 16).replace("T", " ") : "";
+
+export default async function WebhookPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <ErrorState level={1} title="Connect to view this webhook">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  let webhook;
-  let messages;
-  let attemptsByMessage: {
-    id: string;
-    attempts: Awaited<ReturnType<typeof listAttempts>>;
-  }[] = [];
-  try {
-    webhook = await getWebhook(context.client, id);
-    if (!webhook) notFound();
-    messages = await listMessages(context.client, id);
-    attemptsByMessage = await Promise.all(
-      messages.map(async (message) => ({
-        id: message.id,
-        attempts: await listAttempts(context.client, id, message.id).catch(
-          () => [],
-        ),
-      })),
-    );
-  } catch {
-    return (
-      <ErrorState level={1} title="Webhook could not be loaded">
-        <Link className="text-link" href="/webhooks">
-          Return to webhooks
-        </Link>
-      </ErrorState>
-    );
-  }
+  const { client } = await openPage();
+  const webhook = await settle(getWebhook(client, id), null);
+  if (!webhook) notFound();
+  const messages = (await settle(listMessages(client, id), [])).slice(0, 20);
+  const attempts = await Promise.all(
+    messages.map((message) => settle(listAttempts(client, id, message.id), [])),
+  );
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">Webhook {webhook.id}</p>
-        <h1>{webhook.title}</h1>
-        <p className="result-meta">
-          <Status kind={webhook.active ? "success" : "neutral"}>
-            {webhook.active ? "Active" : "Inactive"}
-          </Status>
-          <Status kind="neutral">{webhook.triggers.join(", ")}</Status>
-        </p>
-        <p>{webhook.url}</p>
-        <SecretReveal secret={webhook.secret} />
-        <div className="button-row">
-          <DeleteWebhook id={webhook.id} title={webhook.title} />
-          <Link className="text-link" href="/webhooks">
-            Back to webhooks
-          </Link>
-        </div>
+    <div className="k-page k-narrow">
+      <PageHead
+        title={webhook.title}
+        back={{ href: "/webhooks", label: "Webhooks" }}
+      >
+        <SendWebhook id={webhook.id} />
+        <DeleteWebhook id={webhook.id} title={webhook.title} />
+      </PageHead>
+      <section className="k-card">
+        <dl className="k-facts">
+          <div>
+            <dt>Sends to</dt>
+            <dd>{webhook.url}</dd>
+          </div>
+          <div>
+            <dt>When</dt>
+            <dd>
+              {webhook.triggers
+                .map((name) => name.toLowerCase().replaceAll("_", " "))
+                .join(", ")}
+            </dd>
+          </div>
+        </dl>
+        <details className="k-details">
+          <summary>
+            Show signing secret
+            <Icon name="down" size={16} />
+          </summary>
+          <p className="k-pre">{webhook.secret}</p>
+        </details>
       </section>
-      <section className="panel">
-        <h2>Test delivery</h2>
-        <SubmitWebhookForm id={webhook.id} />
-      </section>
-      <section className="panel">
-        <h2>Messages</h2>
+      <section className="k-card">
+        <CardHead title="Latest messages" />
         {messages.length === 0 ? (
-          <p className="muted-note">No messages.</p>
+          <p className="k-hint">Nothing was sent yet.</p>
         ) : (
-          <ul className="journal-list">
-            {messages.map((message) => (
-              <li key={message.id}>
-                Message {message.id} · {message.sent ? "sent" : "pending"} ·{" "}
-                {message.created ?? "no date"}
-                <ul>
-                  {(
-                    attemptsByMessage.find((item) => item.id === message.id)
-                      ?.attempts ?? []
-                  ).map((attempt) => (
-                    <li key={attempt.id}>
-                      Attempt {attempt.id} · status{" "}
-                      {attempt.statusCode ?? "none"} ·{" "}
-                      {attempt.response ?? "no response"}
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
+          <dl className="k-facts">
+            {messages.map((message, index) => {
+              const failed = attempts[index]?.at(-1);
+              return (
+                <div key={message.id}>
+                  <dt>{when(message.created)}</dt>
+                  <dd>
+                    {message.sent
+                      ? "Delivered"
+                      : failed
+                        ? `Failed${failed.statusCode ? ` (${failed.statusCode})` : ""}`
+                        : "Waiting"}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
         )}
       </section>
     </div>

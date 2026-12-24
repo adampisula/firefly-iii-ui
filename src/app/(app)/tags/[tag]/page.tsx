@@ -1,89 +1,64 @@
-import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { getTag, tagTransactions } from "@/features/classification/service";
-import { DeleteTag, TagForm } from "@/features/classification/class-forms";
-import { ErrorState } from "@/components/shell/states";
-import { MoneyDisplay } from "@/components/ui/primitives";
+import { PageHead } from "@/components/kit/page";
+import { pageNumber } from "@/components/kit/pages";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { DeleteTag, TagForm } from "@/features/classification/forms";
+import { History } from "@/features/classification/history";
+import { getTag } from "@/features/classification/service";
+import { FeedCard } from "@/features/transactions/feed-card";
+import { loadFeed, NO_FILTERS } from "@/features/transactions/query";
+import { one, openPage, type SearchParams } from "@/lib/page-context";
+import { resolvePeriod } from "@/lib/period";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Tag" };
 
-export default async function TagDetailPage({
+export default async function TagPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ tag: string }>;
+  searchParams: SearchParams;
 }) {
-  const { tag } = await params;
+  const name = decodeURIComponent((await params).tag);
+  const { client, today } = await openPage();
+  const query = await searchParams;
+  // A tag usually marks one moment in time: start with everything.
+  const period = resolvePeriod(one(query.period) ?? "all", today);
+  const tag = await getTag(client, name);
   if (!tag) notFound();
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <ErrorState level={1} title="Connect to view this tag">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  let record;
-  let transactions;
-  try {
-    [record, transactions] = await Promise.all([
-      getTag(context.client, tag),
-      tagTransactions(context.client, tag),
-    ]);
-  } catch {
-    return (
-      <ErrorState level={1} title="Tag could not be loaded">
-        <Link className="text-link" href="/tags">
-          Return to tags
-        </Link>
-      </ErrorState>
-    );
-  }
-  if (!record) notFound();
+  const feed = await loadFeed(
+    client,
+    { ...NO_FILTERS, tag: tag.tag },
+    period,
+    pageNumber(query.page),
+  );
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">Tag {record.id}</p>
-        <h1>{record.tag}</h1>
-        <div className="button-row">
-          <DeleteTag tag={record} />
-          <Link className="text-link" href="/tags">
-            Back to tags
-          </Link>
-        </div>
-      </section>
-      <section className="panel">
-        <h2>Tagged transactions</h2>
-        {transactions.groups.length === 0 ? (
-          <p className="muted-note">No transactions reported.</p>
-        ) : (
-          <ul className="journal-list">
-            {transactions.groups.map((group) => (
-              <li key={group.id}>
-                <Link className="text-link" href={`/transactions/${group.id}`}>
-                  {group.title}
-                </Link>
-                {group.journals.map((journal) => (
-                  <span key={journal.journalId} className="muted-note">
-                    {" "}
-                    ·{" "}
-                    <MoneyDisplay
-                      amount={journal.amount}
-                      currency={journal.currencyCode}
-                      decimalPlaces={journal.decimalPlaces}
-                    />
-                  </span>
-                ))}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <section className="panel">
-        <h2>Edit tag</h2>
-        <TagForm tag={record} />
-      </section>
+    <div className="k-page">
+      <PageHead
+        title={tag.tag}
+        lede={tag.description ?? undefined}
+        back={{ href: "/tags", label: "Tags" }}
+      >
+        <SheetButton label="Edit" title="Edit tag" icon="edit">
+          <TagForm tag={tag} />
+        </SheetButton>
+        <DeleteTag tag={tag.tag} />
+      </PageHead>
+      <History
+        client={client}
+        id={tag.id}
+        kind="tag"
+        period={period}
+        today={today}
+      />
+      <FeedCard
+        feed={feed}
+        period={period}
+        today={today}
+        path={`/tags/${encodeURIComponent(tag.tag)}`}
+        params={query}
+      />
     </div>
   );
 }

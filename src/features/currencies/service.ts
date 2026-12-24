@@ -105,15 +105,13 @@ export interface CurrencyDraft {
   code: string;
   symbol: string;
   decimalPlaces: string;
-  enabled: boolean;
-  default: boolean;
 }
 export function validateCurrencyDraft(draft: CurrencyDraft): {
   ok: boolean;
   errors: Record<string, string>;
 } {
   const errors: Record<string, string> = {};
-  if (!draft.name.trim()) errors.name = "Enter a currency name.";
+  if (!draft.name.trim()) errors.name = "Enter a name.";
   if (!/^[A-Za-z]{3,32}$/.test(draft.code))
     errors.code = "Use a 3–32 character code.";
   if (!draft.symbol.trim()) errors.symbol = "Enter a symbol.";
@@ -127,9 +125,29 @@ export function currencyPayload(draft: CurrencyDraft): Record<string, unknown> {
     code: draft.code.toUpperCase(),
     symbol: draft.symbol.trim(),
     decimal_places: Number(draft.decimalPlaces),
-    enabled: draft.enabled,
-    default: draft.default,
+    enabled: true,
   };
+}
+
+/**
+ * Only what changed. Firefly ships several currencies with the same symbol
+ * and then refuses to save one of them unchanged.
+ */
+export function currencyChanges(
+  draft: CurrencyDraft,
+  existing: CurrencyRecord,
+): Record<string, unknown> {
+  const wanted = currencyPayload(draft);
+  const current: Record<string, unknown> = {
+    name: existing.name,
+    code: existing.code,
+    symbol: existing.symbol,
+    decimal_places: existing.decimalPlaces,
+    enabled: true,
+  };
+  return Object.fromEntries(
+    Object.entries(wanted).filter(([key, value]) => current[key] !== value),
+  );
 }
 export function validateRate(
   from: string,
@@ -144,6 +162,6 @@ export function validateRate(
     errors.to = "Choose two different currencies.";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) errors.date = "Enter a valid date.";
   if (!/^\d+(?:\.\d+)?$/.test(rate) || Number(rate) <= 0)
-    errors.rate = "Enter a positive rate.";
+    errors.rate = "Enter a number above zero.";
   return { ok: Object.keys(errors).length === 0, errors };
 }

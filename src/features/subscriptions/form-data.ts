@@ -1,25 +1,12 @@
+import { amount, checked, value } from "../../lib/forms.ts";
 import type { BillDraft } from "./service";
-
-export function value(formData: FormData, key: string): string {
-  const entry = formData.get(key);
-  return typeof entry === "string" ? entry : "";
-}
-
-export function checked(
-  formData: FormData,
-  key: string,
-  fallback = false,
-): boolean {
-  const entry = formData.get(key);
-  if (entry === null) return fallback;
-  return entry === "on" || entry === "true";
-}
 
 export function billDraftFromForm(formData: FormData): BillDraft {
   return {
     name: value(formData, "name"),
-    amountMin: value(formData, "amount_min").trim(),
-    amountMax: value(formData, "amount_max").trim(),
+    amountMin: amount(formData, "amount_min"),
+    // One amount is enough for a price that never changes.
+    amountMax: amount(formData, "amount_max") || amount(formData, "amount_min"),
     currencyCode: value(formData, "currency_code"),
     date: value(formData, "date"),
     endDate: value(formData, "end_date"),
@@ -31,3 +18,5 @@ export function billDraftFromForm(formData: FormData): BillDraft {
     objectGroupTitle: value(formData, "object_group_title"),
   };
 }
+
+export { value };

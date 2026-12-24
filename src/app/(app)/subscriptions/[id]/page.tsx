@@ -1,218 +1,205 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { getBill, getBillRelated } from "@/features/subscriptions/service";
+import { AddButton } from "@/components/kit/add-button";
+import { CardHead, Empty, PageHead } from "@/components/kit/page";
+import { pageNumber, Pages } from "@/components/kit/pages";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { MoneyDisplay } from "@/components/kit/money";
+import { listObjectGroups } from "@/features/classification/service";
+import { currencyChoices } from "@/features/currencies/choices";
+import { BillForm, DeleteBill } from "@/features/subscriptions/bill-form";
 import {
-  BillForm,
-  DeleteBillDialog,
-} from "@/features/subscriptions/bill-forms";
-import { ErrorState, PermissionState } from "@/components/shell/states";
-import { MoneyDisplay, Status } from "@/components/ui/primitives";
+  frequencyLabel,
+  getBill,
+  getBillRelated,
+  yearlyCost,
+} from "@/features/subscriptions/service";
+import { FeedList } from "@/features/transactions/feed-list";
+import { toFeed } from "@/features/transactions/query";
+import { tidyAmount } from "@/lib/finance/decimal";
+import { openPage, settle, type SearchParams } from "@/lib/page-context";
+import { longDay, relativeDays } from "@/lib/period";
 
-import { formatDisplayDate } from "@/lib/finance/dates";
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Subscription" };
 
-function mapCurrencies(payload: unknown): { code: string; name: string }[] {
-  if (typeof payload !== "object" || payload === null) return [];
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return [];
-  return data.flatMap((value) => {
-    if (typeof value !== "object" || value === null) return [];
-    const attributes = (value as { attributes?: unknown }).attributes;
-    if (typeof attributes !== "object" || attributes === null) return [];
-    const record = attributes as Record<string, unknown>;
-    const code = typeof record.code === "string" ? record.code : "";
-    const name = typeof record.name === "string" ? record.name : "";
-    return code && name ? [{ code, name }] : [];
-  });
-}
-
-export default async function SubscriptionDetailPage({
+export default async function SubscriptionPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: SearchParams;
 }) {
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context) {
-    return (
-      <ErrorState level={1} title="Connect to view this subscription">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  }
-  if (context.compatibility.status !== "verified") {
-    return (
-      <ErrorState level={1} title="Subscriptions are blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  }
-  let bill;
-  let related;
-  let currencies: { code: string; name: string }[] = [];
-  try {
-    [bill, related, currencies] = await Promise.all([
-      getBill(context.client, id),
-      getBillRelated(context.client, id),
-      context.client
-        .request("currencies.index", { query: { limit: 100 } })
-        .then((response) =>
-          mapCurrencies(response.data).sort((a, b) =>
-            a.code.localeCompare(b.code),
-          ),
-        ),
-    ]);
-  } catch {
-    return (
-      <ErrorState level={1} title="Subscription could not be loaded">
-        <Link className="text-link" href="/subscriptions">
-          Return to subscriptions
-        </Link>
-      </ErrorState>
-    );
-  }
+  const { client, today } = await openPage();
+  const query = await searchParams;
+  const [bill, related, currencies, groups] = await Promise.all([
+    getBill(client, id),
+    getBillRelated(client, id, pageNumber(query.page)),
+    currencyChoices(client),
+    settle(listObjectGroups(client), []),
+  ]);
   if (!bill) notFound();
+  const feed = toFeed(related.transactions);
+  const fixed = Number(bill.amountMin) === Number(bill.amountMax);
+  const money = (amount: string) => (
+    <MoneyDisplay
+      amount={amount}
+      currency={bill.currencyCode}
+      decimalPlaces={bill.decimalPlaces}
+    />
+  );
+  const next = bill.active ? bill.nextExpectedMatch?.slice(0, 10) : undefined;
+  const facts: [string, React.ReactNode][] = [
+    ...(next
+      ? [
+          [
+            "Next payment",
+            `${longDay(next)}, ${relativeDays(next, today)}`,
+          ] as [string, string],
+        ]
+      : []),
+    ["Repeats", frequencyLabel(bill)],
+    [
+      "Cost per year",
+      <>About {money(yearlyCost(bill).toFixed(bill.decimalPlaces))}</>,
+    ],
+    ...(bill.objectGroupTitle
+      ? [["Group", bill.objectGroupTitle] as [string, string]]
+      : []),
+    ...(bill.extensionDate
+      ? [
+          ["Cancel or renew before", longDay(bill.extensionDate)] as [
+            string,
+            string,
+          ],
+        ]
+      : []),
+    ...(bill.endDate
+      ? [["Contract ends", longDay(bill.endDate)] as [string, string]]
+      : []),
+    ...(bill.notes ? [["Notes", bill.notes] as [string, string]] : []),
+  ];
 
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">Subscription {bill.id}</p>
-        <h1>{bill.name}</h1>
-        <p className="result-meta">
-          <Status kind={bill.active ? "success" : "neutral"}>
-            {bill.active ? "Active" : "Inactive"}
-          </Status>
-          <Status kind="neutral">
-            {bill.repeatFreq} / skip {bill.skip}
-          </Status>
-          <Status kind="neutral">{bill.objectGroupTitle ?? "Ungrouped"}</Status>
-        </p>
-        <p>
-          Amount range:{" "}
-          <MoneyDisplay
-            amount={bill.amountMin}
-            currency={bill.currencyCode}
-            decimalPlaces={bill.decimalPlaces}
-          />{" "}
-          –{" "}
-          <MoneyDisplay
-            amount={bill.amountMax}
-            currency={bill.currencyCode}
-            decimalPlaces={bill.decimalPlaces}
-          />{" "}
-          · average{" "}
-          <MoneyDisplay
-            amount={bill.amountAvg}
-            currency={bill.currencyCode}
-            decimalPlaces={bill.decimalPlaces}
+    <div className="k-page">
+      <PageHead
+        title={bill.name}
+        lede={bill.active ? undefined : "Cancelled"}
+        back={{ href: "/subscriptions", label: "Subscriptions" }}
+      >
+        {bill.active ? (
+          <AddButton
+            label="Add payment"
+            primary
+            request={{
+              billId: id,
+              description: bill.name,
+              amount: fixed ? tidyAmount(bill.amountMax) : "",
+            }}
           />
-        </p>
-        <p>
-          Next expected:{" "}
-          {bill.nextExpectedMatch
-            ? formatDisplayDate(bill.nextExpectedMatch)
-            : "Not scheduled"}
-          {bill.nextExpectedMatchDiff ? ` (${bill.nextExpectedMatchDiff})` : ""}
-        </p>
-        <div className="button-row">
-          <DeleteBillDialog id={bill.id} name={bill.name} />
-          <Link className="text-link" href="/subscriptions">
-            Back to subscriptions
-          </Link>
-        </div>
-      </section>
+        ) : null}
+        <SheetButton label="Edit" title="Edit subscription" icon="edit">
+          <BillForm
+            bill={bill}
+            currencies={currencies}
+            groups={groups.map((group) => group.title)}
+            today={today}
+          />
+        </SheetButton>
+        <DeleteBill id={id} name={bill.name} />
+      </PageHead>
 
-      <section className="panel">
-        <h2>Expected payments timeline</h2>
-        {bill.payDates.length === 0 ? (
-          <p className="muted-note">No pay dates reported.</p>
-        ) : (
-          <ul className="journal-list">
-            {bill.payDates.map((date) => (
-              <li key={date}>{formatDisplayDate(date)}</li>
+      <div className="k-grid k-grid--2">
+        <section className="k-card">
+          <div className="k-figure">
+            <span>{fixed ? "Amount" : "Between"}</span>
+            <strong className="k-hero k-num">
+              {fixed ? (
+                money(bill.amountMax)
+              ) : (
+                <>
+                  {money(bill.amountMin)} – {money(bill.amountMax)}
+                </>
+              )}
+            </strong>
+          </div>
+          <dl className="k-facts k-facts--after">
+            {facts.map(([label, content]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{content}</dd>
+              </div>
             ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="panel">
-        <h2>Matched transactions</h2>
-        {related.transactions.groups.length === 0 ? (
-          <p className="muted-note">No matched transactions reported.</p>
-        ) : (
-          <ul className="journal-list">
-            {related.transactions.groups.map((group) => (
-              <li key={group.id}>
-                <Link className="text-link" href={`/transactions/${group.id}`}>
-                  {group.title}
-                </Link>
-                {group.journals.map((journal) => (
-                  <span key={journal.journalId} className="muted-note">
-                    {" "}
-                    ·{" "}
-                    <MoneyDisplay
-                      amount={journal.amount}
-                      currency={journal.currencyCode}
-                      decimalPlaces={journal.decimalPlaces}
-                    />
-                  </span>
+          </dl>
+        </section>
+        <div className="k-stack">
+          <section className="k-card">
+            <CardHead title="Recognised automatically" />
+            {related.rules.length > 0 ? (
+              <ul className="k-list k-lines">
+                {related.rules.map((rule) => (
+                  <li key={rule.id}>
+                    <Link href={`/rules/${rule.id}`}>{rule.title}</Link>
+                    <span className="k-muted k-small">
+                      {rule.active ? "On" : "Off"}
+                    </span>
+                  </li>
                 ))}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+              </ul>
+            ) : (
+              <div className="k-form">
+                <p className="k-hint">
+                  No rule links payments to this subscription yet. Until then,
+                  choose it yourself when you add a payment.
+                </p>
+                <div>
+                  <Link
+                    className="k-btn"
+                    href={`/rules/new?bill=${encodeURIComponent(bill.name)}`}
+                  >
+                    Make a rule
+                  </Link>
+                </div>
+              </div>
+            )}
+          </section>
+          {related.attachments.length > 0 ? (
+            <section className="k-card">
+              <CardHead title="Files" />
+              <ul className="k-list k-lines">
+                {related.attachments.map((file) => (
+                  <li key={file.id}>
+                    <a href={`/api/attachments/${file.id}/download`}>
+                      {file.title || file.filename}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
+      </div>
 
-      <section className="panel">
-        <h2>Matching rules</h2>
-        {related.rules.length === 0 ? (
-          <p className="muted-note">No matching rules reported.</p>
+      <section className="k-card k-card--feed">
+        <div className="k-card__head k-card__head--pad">
+          <h2>Payments</h2>
+        </div>
+        {feed.items.length > 0 ? (
+          <FeedList items={feed.items} today={today} />
         ) : (
-          <ul className="link-list">
-            {related.rules.map((rule) => (
-              <li key={rule.id}>
-                {rule.title} · {rule.active ? "active" : "inactive"}
-              </li>
-            ))}
-          </ul>
+          <Empty icon="calendar" title="No payments yet">
+            Payments show up here once they are linked to this subscription.
+          </Empty>
         )}
       </section>
-
-      <section className="panel">
-        <h2>Attachments</h2>
-        {related.attachments.length === 0 ? (
-          <p className="muted-note">No attachments reported.</p>
-        ) : (
-          <ul className="link-list">
-            {related.attachments.map((attachment) => (
-              <li key={attachment.id}>
-                {attachment.title} · {attachment.filename} · {attachment.size}{" "}
-                bytes
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="muted-note">Download and preview arrive with CORE-11.</p>
-      </section>
-
-      <section className="panel">
-        <PermissionState title="Rescan unavailable">
-          <p>
-            Firefly 6.7.9 has no supported rescan API or proven composition.
-            Rescanning remains a GAP-06 residual and is not simulated. Matching
-            rules and transaction edits remain available in their owned screens.
-          </p>
-        </PermissionState>
-      </section>
-
-      <section className="panel">
-        <h2>Edit subscription</h2>
-        <BillForm bill={bill} currencies={currencies} />
-      </section>
+      <Pages
+        path={`/subscriptions/${id}`}
+        params={query}
+        page={feed.page}
+        pages={feed.pages}
+      />
     </div>
   );
 }

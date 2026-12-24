@@ -1,95 +1,72 @@
-import Link from "next/link";
-import { getServerEnvironment } from "@/lib/server-env";
-import { getCurrentAuth } from "@/lib/auth/service";
-import { PageHeader } from "@/components/ui/primitives";
+import type { Metadata } from "next";
+import { CardHead, PageHead } from "@/components/kit/page";
+import { Icon } from "@/components/ui/icon";
+import { openPage } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
-const EXPORTS = [
-  ["accounts", "Accounts"],
+export const metadata: Metadata = { title: "Export and import" };
+
+const FILES = [
   ["transactions", "Transactions"],
-  ["bills", "Bills"],
-  ["subscriptions", "Subscriptions"],
+  ["accounts", "Accounts"],
   ["budgets", "Budgets"],
+  ["subscriptions", "Subscriptions"],
   ["categories", "Categories"],
-  ["piggy-banks", "Piggy banks"],
-  ["recurring", "Recurring templates"],
+  ["piggy-banks", "Savings goals"],
+  ["recurring", "Recurring transactions"],
   ["rules", "Rules"],
   ["tags", "Tags"],
 ] as const;
 
-function backendPublicUrlOrNull(): string | null {
-  try {
-    return getServerEnvironment()
-      .backendPublicUrl.toString()
-      .replace(/\/$/, "");
-  } catch {
-    return null;
-  }
-}
-
 export default async function ExportPage() {
-  const auth = await getCurrentAuth();
-  const backend = backendPublicUrlOrNull();
+  await openPage();
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Exports"
-        title="CSV exports and Data Importer"
-        lede="Download supported CSV families directly from Firefly. Authentication stays server-side."
+    <div className="k-page k-narrow">
+      <PageHead
+        title="Export and import"
+        back={{ href: "/settings", label: "Settings" }}
       />
-      {!auth.session ? (
-        <section className="panel">
-          <p className="muted-note">
-            Connect a Firefly account to download exports.
-          </p>
-        </section>
-      ) : null}
-      <section className="panel">
-        <h2>CSV downloads</h2>
-        <ul className="link-list">
-          {EXPORTS.map(([resource, label]) => (
-            <li key={resource}>
-              {auth.session ? (
-                <a className="text-link" href={`/api/export/${resource}`}>
-                  Download {label} CSV
+      <section className="k-card k-card--flush">
+        <div className="k-card__head k-card__head--pad">
+          <div>
+            <h2>Download as CSV</h2>
+            <p>Opens in any spreadsheet.</p>
+          </div>
+        </div>
+        <ul className="k-list">
+          {FILES.map(([resource, label]) => (
+            <li className="k-item" key={resource}>
+              <div className="k-item__main">
+                <a className="k-item__title" href={`/api/export/${resource}`}>
+                  {label}
                 </a>
-              ) : (
-                <span>{label} CSV requires a connection</span>
-              )}
+              </div>
+              <span className="k-item__end k-muted" aria-hidden="true">
+                <Icon name="download" size={18} />
+              </span>
             </li>
           ))}
         </ul>
-        <p className="muted-note">
-          Downloads use the official export endpoints and do not pass through
-          browser storage.
-        </p>
       </section>
-      <section className="panel">
-        <h2>Data Importer</h2>
-        {backend ? (
-          <a className="text-link" href={`${backend}/import`} rel="noreferrer">
-            Open the separate Firefly Data Importer
-          </a>
-        ) : (
-          <p className="muted-note">
-            Set BACKEND_PUBLIC_URL to open the Data Importer.
-          </p>
-        )}
-        <p className="muted-note">
-          The importer is a separate tool with its own setup and credentials.
-          This frontend does not embed or proxy it.
-        </p>
-      </section>
-      <section className="panel">
-        <h2>Backup and restore boundary</h2>
+      <section className="k-card">
+        <CardHead title="Import bank statements" />
         <p>
-          Database backup/restore is an operator/container workflow, not an
-          API-mediated frontend feature. No database access, file scraping or
-          destructive restore is performed here.
+          Firefly III has a separate program for this, the Data Importer. It
+          reads CSV and CAMT files and can connect to many banks. What it
+          imports shows up here right away.
         </p>
-        <Link className="text-link" href="/settings">
-          Back to settings
-        </Link>
+        <a
+          className="k-btn"
+          href="https://docs.firefly-iii.org/how-to/data-importer/about/"
+          target="_blank"
+          rel="noreferrer"
+        >
+          How to set it up
+          <Icon name="arrowUR" size={16} />
+        </a>
+        <p className="k-hint k-above-gap">
+          CSV files are not a full backup. For that, back up the Firefly III
+          database and its upload folder.
+        </p>
       </section>
     </div>
   );

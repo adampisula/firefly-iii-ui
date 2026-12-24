@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { englishMessages } from "@/lib/i18n/messages";
 
 export default function NotFound() {
   return (
-    <main className="page">
-      <h1>{englishMessages.pageNotFound}</h1>
-      <p>{englishMessages.pageNotFoundDescription}</p>
-      <Link href="/">Return to {englishMessages.appTitle}</Link>
-    </main>
+    <div className="k-message">
+      <h1>Nothing here</h1>
+      <p className="k-muted">It may have been deleted, or the link is wrong.</p>
+      <Link className="k-btn k-btn--primary" href="/">
+        Go to the overview
+      </Link>
+    </div>
   );
 }

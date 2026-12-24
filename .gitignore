@@ -13,3 +13,9 @@ test-results/
 
 .data/
 .dev_token
+mobile/node_modules/
+mobile/android/
+mobile/ios/
+mobile/.expo/
+mobile/dist/
+mobile/.signing/

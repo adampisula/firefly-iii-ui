@@ -1,116 +1,54 @@
-import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { getAccount, accountTypeLabel } from "@/features/accounts/service";
-import { ErrorState } from "@/components/shell/states";
-import { MoneyDisplay, Status } from "@/components/ui/primitives";
+import { Notice, PageHead } from "@/components/kit/page";
+import { getAccount } from "@/features/accounts/service";
+import { StatementCheck } from "@/features/accounts/statement-check";
+import { loadUnreconciled } from "@/features/accounts/statement";
+import { one, openPage, type SearchParams } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Check statement" };
 
-export default async function ReconcilePage({
+export default async function StatementPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: SearchParams;
 }) {
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context) {
-    return (
-      <ErrorState level={1} title="Connect to view reconciliation context">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  }
-  if (context.compatibility.status !== "verified") {
-    return (
-      <ErrorState level={1} title="Reconciliation is blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  }
-
-  let account;
-  try {
-    account = await getAccount(context.client, id);
-  } catch {
-    return (
-      <ErrorState level={1} title="Account could not be loaded">
-        <Link className="text-link" href="/accounts">
-          Return to accounts
-        </Link>
-      </ErrorState>
-    );
-  }
-  if (!account) notFound();
-
-  const eligible =
-    account.type === "asset" && account.active && account.role !== "ccAsset";
-  const query = `account:"${account.name.replaceAll('"', "")}"`;
+  const { client, today } = await openPage();
+  const asked = one((await searchParams).date) ?? "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : today;
+  const [account, open] = await Promise.all([
+    getAccount(client, id, date),
+    loadUnreconciled(client, id, date),
+  ]);
+  if (!account || account.type !== "asset") notFound();
 
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">Reconciliation context</p>
-        <h1>{account.name}</h1>
-        <p className="result-meta">
-          <Status kind={eligible ? "success" : "warning"}>
-            {eligible
-              ? "Eligible asset account"
-              : "Not eligible for reconciliation"}
-          </Status>
-          <Status kind="neutral">
-            {accountTypeLabel(account.type, account.role)}
-          </Status>
-          <Status kind="neutral">
-            {account.active ? "Active" : "Inactive"}
-          </Status>
-        </p>
-        <p>
-          Current backend balance:{" "}
-          <MoneyDisplay
-            amount={account.currentBalance}
-            currency={account.currencyCode}
-            decimalPlaces={account.decimalPlaces}
-          />
-        </p>
-        <div className="button-row">
-          <Link
-            className="button-link"
-            href={`/search?query=${encodeURIComponent(query)}`}
-          >
-            Inspect account transactions
-          </Link>
-          <Link className="text-link" href={`/accounts/${account.id}`}>
-            Back to account
-          </Link>
-        </div>
-      </section>
-
-      <section className="panel" role="status">
-        <h2>Statement matching is unavailable</h2>
-        <p>
-          Firefly 6.7.9 exposes no reconciliation API operation. There is no
-          supported way to submit statement opening/closing amounts, mark the
-          selected journals reconciled as a workflow, compute the discrepancy,
-          or create the special corrective reconciliation transaction. A plain
-          transfer or setting a reconciled flag is not equivalent.
-        </p>
-        <p>
-          This page provides read-only account context only. The complete
-          workflow is recorded as residual <strong>GAP-02</strong> and requires
-          an explicit user scope decision for any native-backend fallback. It is
-          not replaced by a fabricated reconciliation screen.
-        </p>
-        <ul>
-          <li>No statement amounts are accepted or stored here.</li>
-          <li>No journals are marked reconciled by this frontend.</li>
-          <li>No corrective transaction is created.</li>
-          <li>Unreconciling remains a native backend action.</li>
-        </ul>
-      </section>
+    <div className="k-page k-narrow">
+      <PageHead
+        title="Check statement"
+        lede={`Compare ${account.name} with what your bank says. Tick what is on the statement until the difference is zero.`}
+        back={{ href: `/accounts/${id}`, label: account.name }}
+      />
+      {open.total > open.items.length ? (
+        <Notice tone="warn">
+          There are {open.total} unchecked transactions and only the newest{" "}
+          {open.items.length} are listed. Start with an earlier statement date.
+        </Notice>
+      ) : null}
+      <StatementCheck
+        key={`${date}-${open.items.length}`}
+        accountId={id}
+        date={date}
+        today={today}
+        balance={account.currentBalance || "0"}
+        currency={account.currencyCode}
+        decimalPlaces={account.decimalPlaces}
+        items={open.items}
+      />
     </div>
   );
 }

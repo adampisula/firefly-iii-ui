@@ -1,215 +1,114 @@
 "use server";
-import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { ApiClientError } from "@/lib/api/client";
+
+import { runAction } from "@/lib/form-action";
+import { FormProblem, requireValid, value, type FormState } from "@/lib/forms";
 import {
+  currencyChanges,
   currencyPayload,
+  getCurrency,
   validateCurrencyDraft,
   validateRate,
   type CurrencyDraft,
 } from "./service";
-export interface CurrencyActionState {
-  ok: boolean;
-  message: string;
-  errors: Record<string, string>;
+
+function currencyCode(form: FormData, key: string): string {
+  const code = value(form, key).toUpperCase();
+  if (!/^[A-Z0-9]{3,51}$/.test(code))
+    throw new FormProblem("Choose a currency.");
+  return code;
 }
-function value(formData: FormData, key: string): string {
-  const entry = formData.get(key);
-  return typeof entry === "string" ? entry : "";
-}
-function checked(formData: FormData, key: string): boolean {
-  const entry = formData.get(key);
-  return entry === "on" || entry === "true";
-}
-function failure(error: unknown): CurrencyActionState {
-  if (error instanceof ApiClientError)
-    return {
-      ok: false,
-      message: error.message,
-      errors: Object.fromEntries(
-        error.fieldPaths.map((path) => [path, "Firefly rejected this field."]),
-      ),
-    };
-  return {
-    ok: false,
-    message: "The currency operation could not be completed.",
-    errors: {},
-  };
-}
-async function contextOrError(): Promise<
-  | {
-      context: Awaited<ReturnType<typeof getSessionApiContext>>;
-      error?: undefined;
-    }
-  | { context?: undefined; error: CurrencyActionState }
-> {
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return {
-      error: {
-        ok: false,
-        message: "Connect a Firefly account first.",
-        errors: {},
-      },
-    };
-  if (context.compatibility.status !== "verified")
-    return {
-      error: {
-        ok: false,
-        message: "Writes are blocked until compatibility is verified.",
-        errors: {},
-      },
-    };
-  return { context };
-}
+
 export async function saveCurrencyAction(
-  _previous: CurrencyActionState,
-  formData: FormData,
-): Promise<CurrencyActionState> {
-  const code = value(formData, "original_code");
-  const draft: CurrencyDraft = {
-    name: value(formData, "name"),
-    code: value(formData, "code"),
-    symbol: value(formData, "symbol"),
-    decimalPlaces: value(formData, "decimal_places"),
-    enabled: checked(formData, "enabled"),
-    default: checked(formData, "default"),
-  };
-  const validation = validateCurrencyDraft(draft);
-  if (!validation.ok)
-    return {
-      ok: false,
-      message: "Check the currency fields.",
-      errors: validation.errors,
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    const draft: CurrencyDraft = {
+      name: value(form, "name"),
+      code: value(form, "code"),
+      symbol: value(form, "symbol"),
+      decimalPlaces: value(form, "decimal_places"),
     };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? { ok: false, message: "Blocked.", errors: {} };
-  try {
-    if (code) {
-      await context.client.request("currencies.update", {
+    requireValid(validateCurrencyDraft(draft));
+    if (form.get("original_code")) {
+      const code = currencyCode(form, "original_code");
+      const existing = await getCurrency(client, code);
+      if (!existing) throw new FormProblem("This currency no longer exists.");
+      await client.request("currencies.update", {
         pathParameters: { currencyCode: code },
-        body: currencyPayload(draft),
+        body: currencyChanges(draft, existing),
       });
-      revalidatePath("/currencies");
-      redirect(`/currencies/${draft.code.toUpperCase()}`);
+      return { message: "Currency saved" };
     }
-    await context.client.request("currencies.store", {
-      body: currencyPayload(draft),
-    });
-    revalidatePath("/currencies");
-    redirect("/currencies");
-  } catch (caught) {
-    if (caught instanceof Error && caught.message === "NEXT_REDIRECT")
-      throw caught;
-    return failure(caught);
-  }
+    await client.request("currencies.store", { body: currencyPayload(draft) });
+    return { message: `${draft.name.trim()} added` };
+  });
 }
+
+const CHANGES = {
+  primary: ["currencies.primary", "is now your main currency"],
+  enable: ["currencies.enable", "turned on"],
+  disable: ["currencies.disable", "turned off"],
+} as const;
+
 export async function currencyToggleAction(
-  _previous: CurrencyActionState,
-  formData: FormData,
-): Promise<CurrencyActionState> {
-  const code = value(formData, "code");
-  const action = value(formData, "action");
-  if (!/^[A-Za-z]{3}$/.test(code))
-    return { ok: false, message: "Invalid currency.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? { ok: false, message: "Blocked.", errors: {} };
-  try {
-    if (action === "primary")
-      await context.client.request("currencies.primary", {
-        pathParameters: { currencyCode: code },
-      });
-    else if (action === "enable")
-      await context.client.request("currencies.enable", {
-        pathParameters: { currencyCode: code },
-      });
-    else if (action === "disable")
-      await context.client.request("currencies.disable", {
-        pathParameters: { currencyCode: code },
-      });
-    else return { ok: false, message: "Invalid action.", errors: {} };
-    revalidatePath("/currencies");
-    revalidatePath(`/currencies/${code}`);
-    return { ok: true, message: "Currency updated.", errors: {} };
-  } catch (caught) {
-    return failure(caught);
-  }
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    const code = currencyCode(form, "code");
+    const change = CHANGES[value(form, "action") as keyof typeof CHANGES];
+    if (!change) throw new FormProblem("This cannot be changed.");
+    await client.request(change[0], { pathParameters: { currencyCode: code } });
+    return { message: `${code} ${change[1]}` };
+  });
 }
+
 export async function deleteCurrencyAction(
-  _previous: CurrencyActionState,
-  formData: FormData,
-): Promise<CurrencyActionState> {
-  const code = value(formData, "code");
-  if (!/^[A-Za-z]{3}$/.test(code))
-    return { ok: false, message: "Invalid currency.", errors: {} };
-  if (value(formData, "confirm_delete") !== "yes")
-    return { ok: false, message: "Confirm currency deletion.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? { ok: false, message: "Blocked.", errors: {} };
-  try {
-    await context.client.request("currencies.delete", {
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    const code = currencyCode(form, "code");
+    await client.request("currencies.delete", {
       pathParameters: { currencyCode: code },
     });
-    revalidatePath("/currencies");
-    redirect("/currencies");
-  } catch (caught) {
-    if (caught instanceof Error && caught.message === "NEXT_REDIRECT")
-      throw caught;
-    return failure(caught);
-  }
+    return { message: `${code} deleted`, href: "/currencies" };
+  });
 }
+
 export async function saveRateAction(
-  _previous: CurrencyActionState,
-  formData: FormData,
-): Promise<CurrencyActionState> {
-  const from = value(formData, "from").toUpperCase();
-  const to = value(formData, "to").toUpperCase();
-  const date = value(formData, "date");
-  const rate = value(formData, "rate").trim();
-  const validation = validateRate(from, to, date, rate);
-  if (!validation.ok)
-    return {
-      ok: false,
-      message: "Check the exchange-rate fields.",
-      errors: validation.errors,
-    };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? { ok: false, message: "Blocked.", errors: {} };
-  try {
-    await context.client.request("exchange-rates.store", {
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    const from = value(form, "from").toUpperCase();
+    const to = value(form, "to").toUpperCase();
+    const date = value(form, "date");
+    const rate = value(form, "rate").trim().replace(",", ".");
+    requireValid(validateRate(from, to, date, rate));
+    await client.request("exchange-rates.store", {
       body: { from, to, date, rate },
     });
-    revalidatePath("/exchange-rates");
-    return { ok: true, message: "Exchange rate saved.", errors: {} };
-  } catch (caught) {
-    return failure(caught);
-  }
+    return { message: "Exchange rate saved" };
+  });
 }
+
 export async function deleteRateAction(
-  _previous: CurrencyActionState,
-  formData: FormData,
-): Promise<CurrencyActionState> {
-  const from = value(formData, "from").toUpperCase();
-  const to = value(formData, "to").toUpperCase();
-  const date = value(formData, "date");
-  if (
-    !/^[A-Za-z]{3}$/.test(from) ||
-    !/^[A-Za-z]{3}$/.test(to) ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(date)
-  )
-    return { ok: false, message: "Invalid rate identity.", errors: {} };
-  if (value(formData, "confirm_delete") !== "yes")
-    return { ok: false, message: "Confirm rate deletion.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? { ok: false, message: "Blocked.", errors: {} };
-  try {
-    await context.client.request("exchange-rates.destroy.by-date", {
-      pathParameters: { fromCurrencyCode: from, toCurrencyCode: to, date },
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    const date = value(form, "date");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+      throw new FormProblem("This rate cannot be deleted.");
+    await client.request("exchange-rates.destroy.by-date", {
+      pathParameters: {
+        fromCurrencyCode: currencyCode(form, "from"),
+        toCurrencyCode: currencyCode(form, "to"),
+        date,
+      },
     });
-    revalidatePath("/exchange-rates");
-    return { ok: true, message: "Exchange rate deleted.", errors: {} };
-  } catch (caught) {
-    return failure(caught);
-  }
+    return { message: "Exchange rate deleted" };
+  });
 }

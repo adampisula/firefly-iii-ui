@@ -1,230 +1,289 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { listAccounts, accountTypeLabel } from "@/features/accounts/service";
-import { ErrorState, PermissionState } from "@/components/shell/states";
+import { Empty, PageHead } from "@/components/kit/page";
+import { pageNumber, Pages } from "@/components/kit/pages";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { Icon } from "@/components/ui/icon";
+import { MoneyDisplay } from "@/components/kit/money";
+import { AccountForm } from "@/features/accounts/account-form";
 import {
-  FilterBar,
-  MoneyDisplay,
-  PageHeader,
-  Status,
-} from "@/components/ui/primitives";
+  accountTypeLabel,
+  listAccounts,
+  type AccountRecord,
+} from "@/features/accounts/service";
+import { currencyChoices } from "@/features/currencies/choices";
+import { searchAccounts } from "@/features/search/service";
+import { addAmounts } from "@/lib/finance/decimal";
+import { one, openPage, type SearchParams } from "@/lib/page-context";
+import { daysBetween, longDay, relativeDays } from "@/lib/period";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Accounts" };
 
-const TYPE_OPTIONS = [
-  { value: "all", label: "All account types" },
-  { value: "asset", label: "Asset" },
-  { value: "expense", label: "Expense" },
-  { value: "revenue", label: "Revenue" },
-  { value: "liability", label: "Liability" },
+const VIEWS = [
+  { key: "", label: "Yours" },
+  { key: "expense", label: "Payees" },
+  { key: "revenue", label: "Payers" },
+  { key: "closed", label: "Closed" },
+] as const;
+
+const GROUPS: readonly {
+  title: string;
+  icon: string;
+  has: (account: AccountRecord) => boolean;
+}[] = [
+  {
+    title: "Everyday",
+    icon: "wallet",
+    has: ({ type, role }) =>
+      type === "asset" && role !== "savingAsset" && role !== "ccAsset",
+  },
+  {
+    title: "Savings",
+    icon: "jar",
+    has: ({ type, role }) => type === "asset" && role === "savingAsset",
+  },
+  {
+    title: "Credit cards",
+    icon: "card",
+    has: ({ type, role }) => type === "asset" && role === "ccAsset",
+  },
+  {
+    title: "Loans and debts",
+    icon: "building",
+    has: ({ type }) => type === "liability",
+  },
 ];
 
-function href(type: string, includeInactive: boolean, page: number): string {
-  const params = new URLSearchParams();
-  if (type !== "all") params.set("type", type);
-  if (includeInactive) params.set("inactive", "1");
-  if (page > 1) params.set("page", String(page));
-  const query = params.toString();
-  return query ? `/accounts?${query}` : "/accounts";
+/** One total per currency: amounts in different currencies never mix. */
+function totals(accounts: readonly AccountRecord[]) {
+  const byCurrency = new Map<string, AccountRecord[]>();
+  for (const account of accounts)
+    byCurrency.set(account.currencyCode, [
+      ...(byCurrency.get(account.currencyCode) ?? []),
+      account,
+    ]);
+  return [...byCurrency].map(([currency, list]) => ({
+    currency,
+    decimalPlaces: list[0].decimalPlaces,
+    amount: addAmounts(
+      list.map((account) => account.currentBalance || "0"),
+      list[0].decimalPlaces,
+    ),
+  }));
+}
+
+function lastUsed(date: string, today: string): string {
+  const day = date.slice(0, 10);
+  return daysBetween(day, today) < 32 ? relativeDays(day, today) : longDay(day);
+}
+
+function AccountRows({
+  accounts,
+  icon,
+  today,
+  balance = true,
+}: {
+  accounts: readonly AccountRecord[];
+  icon: string;
+  today: string;
+  balance?: boolean;
+}) {
+  return (
+    <ul className="k-list">
+      {accounts.map((account) => (
+        <li className="k-item" key={account.id}>
+          <span className="k-ico" aria-hidden="true">
+            <Icon name={icon} size={19} />
+          </span>
+          <div className="k-item__main">
+            <Link className="k-item__title" href={`/accounts/${account.id}`}>
+              {account.name}
+            </Link>
+            <div className="k-item__sub">
+              <span>
+                {[
+                  balance ? accountTypeLabel(account) : "",
+                  account.lastActivity
+                    ? `Last used ${lastUsed(account.lastActivity, today)}`
+                    : "Not used yet",
+                  account.includeNetWorth || !balance ? "" : "Not in net worth",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </div>
+          </div>
+          <div className="k-item__end k-num">
+            {balance ? (
+              <MoneyDisplay
+                amount={account.currentBalance || "0"}
+                currency={account.currencyCode}
+                decimalPlaces={account.decimalPlaces}
+              />
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export default async function AccountsPage({
   searchParams,
 }: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
+  searchParams: SearchParams;
 }) {
-  const resolved = await searchParams;
-  const rawType = Array.isArray(resolved.type)
-    ? resolved.type[0]
-    : resolved.type;
-  const type = TYPE_OPTIONS.some((option) => option.value === rawType)
-    ? (rawType as string)
-    : "all";
-  const rawInactive = Array.isArray(resolved.inactive)
-    ? resolved.inactive[0]
-    : resolved.inactive;
-  const includeInactive = rawInactive === "1";
-  const rawPage = Array.isArray(resolved.page)
-    ? resolved.page[0]
-    : resolved.page;
-  const requestedPage = Number(rawPage ?? 1);
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const { client, today } = await openPage();
+  const params = await searchParams;
+  const view = VIEWS.find((item) => item.key === one(params.show))?.key ?? "";
+  const others = view === "expense" || view === "revenue";
+  const query = (one(params.q) ?? "").trim().slice(0, 100);
+  const page = pageNumber(params.page);
 
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context) {
-    return (
-      <div className="page-stack">
-        <section className="panel">
-          <p className="eyebrow">Accounts</p>
-          <h1>Connect to manage accounts</h1>
-          <p>Account data is read and written through your Firefly backend.</p>
-          <Link className="button-link" href="/">
-            Connect account
-          </Link>
-        </section>
-      </div>
+  const own = async () => {
+    const lists = await Promise.all(
+      ["asset", "liability"].map((type) =>
+        listAccounts(client, { type, limit: 500 }),
+      ),
     );
-  }
-  if (context.compatibility.status !== "verified") {
-    return (
-      <ErrorState title="Accounts are blocked">
-        <p>
-          This session could not verify Firefly III 6.7.9. Reconnect after
-          confirming the backend version.
-        </p>
-      </ErrorState>
-    );
-  }
-
-  let list;
-  try {
-    list = await listAccounts(context.client, {
-      type,
-      active: includeInactive ? undefined : true,
-      page,
-    });
-  } catch {
-    return (
-      <ErrorState title="Accounts could not be loaded">
-        <p>Firefly did not return the account list. Check the connection.</p>
-      </ErrorState>
-    );
-  }
+    return lists
+      .flatMap((list) => list.accounts)
+      .filter((account) => account.active === (view !== "closed"));
+  };
+  const payees = async () => {
+    if (!query) return listAccounts(client, { type: view, page, limit: 50 });
+    const found = await searchAccounts(client, query, "all", view);
+    return {
+      accounts: found.map(
+        (item) =>
+          ({
+            ...item,
+            type: view,
+            includeNetWorth: true,
+            lastActivity: null,
+            liabilityType: null,
+          }) as unknown as AccountRecord,
+      ),
+      page: 1,
+      pageCount: 1,
+      total: found.length,
+    };
+  };
+  const [accounts, list, currencies] = await Promise.all([
+    others ? [] : own(),
+    others ? payees() : null,
+    currencyChoices(client),
+  ]);
 
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Accounts"
-        title="Accounts and liabilities"
-        lede="Asset, expense, revenue and liability accounts from your Firefly administration. Balances are backend values, not locally computed."
-        actions={
-          <Link className="button-link" href="/accounts/new">
-            Create account
-          </Link>
-        }
-      />
+    <div className="k-page">
+      <PageHead title="Accounts">
+        <SheetButton label="Add account">
+          <AccountForm currencies={currencies} today={today} />
+        </SheetButton>
+      </PageHead>
 
-      <FilterBar>
-        <form className="search-form" action="/accounts" method="get">
-          <div className="field-group">
-            <label className="field-label" htmlFor="account-filter-type">
-              Account type
-            </label>
-            <select
-              className="select"
-              id="account-filter-type"
-              name="type"
-              defaultValue={type}
-            >
-              {TYPE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              name="inactive"
-              value="1"
-              defaultChecked={includeInactive}
-            />
-            <span>Include inactive accounts</span>
-          </label>
-          <button className="button-link" type="submit">
-            Apply filters
-          </button>
-        </form>
-      </FilterBar>
-
-      <section className="panel">
-        <h2>Account list</h2>
-        {list.accounts.length === 0 ? (
-          <PermissionState title="No accounts match this filter">
-            <p>
-              Create an account or include inactive accounts. Empty results are
-              not replaced with sample balances.
-            </p>
-          </PermissionState>
-        ) : (
-          <div
-            className="table-scroll"
-            tabIndex={0}
-            role="region"
-            aria-label="Accounts"
+      <nav
+        className="k-seg"
+        aria-label="Which accounts"
+        style={{ justifySelf: "start" }}
+      >
+        {VIEWS.map((item) => (
+          <Link
+            key={item.key}
+            href={item.key ? `/accounts?show=${item.key}` : "/accounts"}
+            aria-current={item.key === view ? "true" : undefined}
           >
-            <table className="data-table">
-              <caption>Accounts</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Balance</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Net worth</th>
-                </tr>
-              </thead>
-              <tbody>
-                {list.accounts.map((account) => (
-                  <tr key={account.id}>
-                    <td>
-                      <Link
-                        className="text-link"
-                        href={`/accounts/${account.id}`}
-                      >
-                        {account.name}
-                      </Link>
-                      <span className="muted-note"> ID {account.id}</span>
-                    </td>
-                    <td>{accountTypeLabel(account.type, account.role)}</td>
-                    <td>
-                      <MoneyDisplay
-                        amount={account.currentBalance}
-                        currency={account.currencyCode}
-                        decimalPlaces={account.decimalPlaces}
-                      />
-                    </td>
-                    <td>
-                      <Status kind={account.active ? "success" : "neutral"}>
-                        {account.active ? "Active" : "Inactive"}
-                      </Status>
-                    </td>
-                    <td>{account.includeNetWorth ? "Included" : "Excluded"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+            {item.label}
+          </Link>
+        ))}
+      </nav>
 
-        <nav className="pager" aria-label="Account pages">
-          {page > 1 ? (
-            <Link
-              className="text-link"
-              href={href(type, includeInactive, page - 1)}
-            >
-              Previous page
-            </Link>
+      {list ? (
+        <>
+          <form className="k-toolbar" role="search">
+            <input type="hidden" name="show" value={view} />
+            <input
+              className="k-input"
+              type="search"
+              name="q"
+              defaultValue={query}
+              aria-label={view === "expense" ? "Find a payee" : "Find a payer"}
+              placeholder={view === "expense" ? "Find a payee" : "Find a payer"}
+            />
+            <button className="k-btn" type="submit">
+              Find
+            </button>
+          </form>
+          <section className="k-card k-card--flush">
+            {list.accounts.length > 0 ? (
+              <AccountRows
+                accounts={list.accounts}
+                icon={view === "expense" ? "bag" : "case"}
+                today={today}
+                balance={false}
+              />
+            ) : (
+              <Empty
+                icon="users"
+                title={query ? "No matches" : "Nobody here yet"}
+              >
+                {query
+                  ? `Nothing is called “${query}”.`
+                  : "Names appear here by themselves when you add transactions."}
+              </Empty>
+            )}
+          </section>
+          <Pages
+            path="/accounts"
+            params={params}
+            page={list.page}
+            pages={list.pageCount}
+            words={["Previous", "Next"]}
+          />
+        </>
+      ) : accounts.length === 0 ? (
+        <section className="k-card">
+          {view === "closed" ? (
+            <Empty icon="check" title="No closed accounts">
+              Accounts you no longer use move here, with their history.
+            </Empty>
           ) : (
-            <span className="muted-note">Previous page</span>
+            <Empty icon="wallet" title="No accounts yet">
+              Add your bank account first. Everything else builds on it.
+            </Empty>
           )}
-          <span>
-            Page {list.page} of {list.pageCount}
-          </span>
-          {page < list.pageCount ? (
-            <Link
-              className="text-link"
-              href={href(type, includeInactive, page + 1)}
-            >
-              Next page
-            </Link>
-          ) : (
-            <span className="muted-note">Next page</span>
-          )}
-        </nav>
-      </section>
+        </section>
+      ) : view === "closed" ? (
+        <section className="k-card k-card--flush">
+          <AccountRows accounts={accounts} icon="lock" today={today} />
+        </section>
+      ) : (
+        GROUPS.map((group) => {
+          const members = accounts.filter(group.has);
+          if (members.length === 0) return null;
+          return (
+            <section className="k-card k-card--flush" key={group.title}>
+              <div className="k-card__head">
+                <h2>{group.title}</h2>
+                <span className="k-num k-muted">
+                  {totals(members).map((total, index) => (
+                    <span key={total.currency}>
+                      {index > 0 ? " + " : ""}
+                      <MoneyDisplay
+                        amount={total.amount}
+                        currency={total.currency}
+                        decimalPlaces={total.decimalPlaces}
+                      />
+                    </span>
+                  ))}
+                </span>
+              </div>
+              <AccountRows accounts={members} icon={group.icon} today={today} />
+            </section>
+          );
+        })
+      )}
     </div>
   );
 }

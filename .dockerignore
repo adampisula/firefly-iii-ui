@@ -9,3 +9,15 @@ plans
 playwright-report
 test-results
 coverage
+.data
+.dev_token
+data
+shots
+docs
+mobile
+tests
+*.tsbuildinfo
+compose*.yml
+*.log
+*.pem
+*.key

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   budgetPayload,
-  mapAvailableBudgets,
   mapBudgetLimits,
   mapBudgets,
   validateBudgetDraft,
@@ -120,24 +119,4 @@ test("limit mapping and validation enforce ordered positive periods", () => {
   assert.ok(bad.errors.end);
   assert.ok(bad.errors.amount);
   assert.ok(bad.errors.currencyCode);
-});
-
-test("available budgets remain read-only mapped records", () => {
-  const available = mapAvailableBudgets({
-    data: [
-      {
-        id: "7",
-        attributes: {
-          amount: "50.00",
-          currency_code: "EUR",
-          currency_decimal_places: 2,
-          start: "2026-01-01",
-          end: "2026-01-31",
-          spent: [{ sum: "20.00" }],
-        },
-      },
-    ],
-  });
-  assert.equal(available[0].amount, "50.00");
-  assert.equal(available[0].spent, "20.00");
 });

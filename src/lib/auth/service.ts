@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { getServerEnvironment } from "../server-env.ts";
 import {
+  canRenewSession,
   decryptSession,
   encryptSession,
   SESSION_COOKIE_NAME,
@@ -12,13 +13,6 @@ import {
   type CompatibilityState,
 } from "../api/compatibility.ts";
 import { randomUUID } from "node:crypto";
-
-export interface AuthenticatedUser {
-  id: string;
-  email: string;
-  role: string | null;
-  blocked: boolean;
-}
 
 export interface AuthContext {
   session: UserSessionData | null;
@@ -130,14 +124,7 @@ export async function verifyAndCreatePatSession(
       createdAt: Date.now(),
     };
 
-    const cookieStore = await cookies();
-    cookieStore.set(SESSION_COOKIE_NAME, encryptSession(session), {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: SESSION_MAX_AGE_SECONDS,
-      path: "/",
-    });
+    await writeSessionCookie(session);
 
     return { success: true, session };
   } catch (err) {
@@ -146,6 +133,28 @@ export async function verifyAndCreatePatSession(
       error: `Could not connect to backend: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+async function writeSessionCookie(session: UserSessionData): Promise<void> {
+  const cookieStore = await cookies();
+  cookieStore.set(SESSION_COOKIE_NAME, encryptSession(session), {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    maxAge: SESSION_MAX_AGE_SECONDS,
+    path: "/",
+  });
+}
+
+/**
+ * Restarts the idle timeout for a session in use, so an active browser is not
+ * asked for its token every week. The total lifetime stays capped.
+ */
+export async function renewSession(): Promise<boolean> {
+  const { session } = await getCurrentAuth();
+  if (!session || !canRenewSession(session.createdAt, Date.now())) return false;
+  await writeSessionCookie(session);
+  return true;
 }
 
 export async function clearSession(): Promise<void> {

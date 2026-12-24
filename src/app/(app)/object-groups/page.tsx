@@ -1,67 +1,82 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getSessionApiContext } from "@/lib/auth/api-context";
+import { Empty, PageHead } from "@/components/kit/page";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { DeleteGroup, GroupForm } from "@/features/classification/forms";
 import { listObjectGroups } from "@/features/classification/service";
-import { ErrorState, PermissionState } from "@/components/shell/states";
-import { PageHeader } from "@/components/ui/primitives";
+import { listPiggyBanks } from "@/features/piggy-banks/service";
+import { listBills } from "@/features/subscriptions/service";
+import { openPage } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Groups" };
 
-export default async function ObjectGroupsPage() {
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <div className="page-stack">
-        <section className="panel">
-          <p className="eyebrow">Object groups</p>
-          <h1>Connect to manage object groups</h1>
-          <Link className="button-link" href="/">
-            Connect account
-          </Link>
-        </section>
-      </div>
-    );
-  if (context.compatibility.status !== "verified")
-    return (
-      <ErrorState level={1} title="Object groups are blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  let groups;
-  try {
-    groups = await listObjectGroups(context.client);
-  } catch {
-    return (
-      <ErrorState level={1} title="Object groups could not be loaded">
-        <p>Check the connection.</p>
-      </ErrorState>
-    );
-  }
+export default async function GroupsPage() {
+  const { client } = await openPage();
+  const [groups, bills, goals] = await Promise.all([
+    listObjectGroups(client),
+    listBills(client),
+    listPiggyBanks(client),
+  ]);
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Object groups"
-        title="Object groups"
-        lede="Rename, reorder and delete groups. There is no standalone create route; groups are created through supported resource semantics."
+    <div className="k-page k-narrow">
+      <PageHead
+        title="Groups"
+        lede="Keep related subscriptions or savings goals together. Make a new group by typing its name in the subscription or goal."
+        back={{ href: "/settings", label: "Settings" }}
       />
-      <section className="panel">
-        <h2>Groups</h2>
-        {groups.length === 0 ? (
-          <PermissionState title="No object groups">
-            <p>Assign a group title in a supported resource editor.</p>
-          </PermissionState>
-        ) : (
-          <ul className="link-list">
-            {groups.map((group) => (
-              <li key={group.id}>
-                <Link className="text-link" href={`/object-groups/${group.id}`}>
-                  {group.title}
-                </Link>
-                <span className="muted-note"> · order {group.order}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {groups.length === 0 ? (
+        <section className="k-card">
+          <Empty icon="panel" title="No groups yet" />
+        </section>
+      ) : (
+        groups.map((group) => {
+          const members = [
+            ...bills
+              .filter((bill) => bill.objectGroupTitle === group.title)
+              .map((bill) => ({
+                href: `/subscriptions/${bill.id}`,
+                name: bill.name,
+              })),
+            ...goals
+              .filter((goal) => goal.objectGroupTitle === group.title)
+              .map((goal) => ({
+                href: `/piggy-banks/${goal.id}`,
+                name: goal.name,
+              })),
+          ];
+          return (
+            <section className="k-card" key={group.id}>
+              <div className="k-card__head">
+                <h2>{group.title}</h2>
+                <div className="k-actions">
+                  <SheetButton
+                    label="Rename"
+                    title={`Rename ${group.title}`}
+                    icon="edit"
+                    className="k-btn k-btn--sm"
+                  >
+                    <GroupForm id={group.id} title={group.title} />
+                  </SheetButton>
+                  <DeleteGroup id={group.id} title={group.title} />
+                </div>
+              </div>
+              {members.length === 0 ? (
+                <p className="k-hint">Empty.</p>
+              ) : (
+                <ul className="k-list k-chips">
+                  {members.map((member) => (
+                    <li key={member.href}>
+                      <Link className="k-chip" href={member.href}>
+                        {member.name}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          );
+        })
+      )}
     </div>
   );
 }

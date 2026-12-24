@@ -1,342 +1,136 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getSessionApiContext } from "@/lib/auth/api-context";
+import { AddButton } from "@/components/kit/add-button";
+import { Empty, PageHead } from "@/components/kit/page";
+import { PeriodNav } from "@/components/kit/period-nav";
+import { loadEntryOptions } from "@/features/entry/server";
+import { FeedFilterBar } from "@/features/transactions/feed-filters";
+import { FeedList } from "@/features/transactions/feed-list";
 import {
-  TRANSACTION_TYPES,
-  listTransactions,
-  transactionTypeLabel,
-  type TransactionGroupView,
-} from "@/features/transactions/service";
-import { ErrorState, PermissionState } from "@/components/shell/states";
-import {
-  FilterBar,
-  MoneyDisplay,
-  PageHeader,
-  Status,
-} from "@/components/ui/primitives";
+  loadFeed,
+  NO_FILTERS,
+  type FeedFilters,
+} from "@/features/transactions/query";
+import { one, openPage, settle, type SearchParams } from "@/lib/page-context";
+import { resolvePeriod } from "@/lib/period";
 
-import { formatDisplayDate } from "@/lib/finance/dates";
-import { DateInput } from "@/components/ui/date-field";
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Transactions" };
 
-function href(options: {
-  type: string;
-  start: string;
-  end: string;
-  page: number;
-}): string {
-  const params = new URLSearchParams();
-  if (options.type !== "default") params.set("type", options.type);
-  if (options.start) params.set("start", options.start);
-  if (options.end) params.set("end", options.end);
-  if (options.page > 1) params.set("page", String(options.page));
-  const query = params.toString();
-  return query ? `/transactions?${query}` : "/transactions";
-}
-
-function accountHref(id: string, type: string): string | null {
-  return type === "asset" || type === "liability" ? `/accounts/${id}` : null;
-}
-
-function JournalSummary({ group }: { group: TransactionGroupView }) {
-  return (
-    <ul className="journal-list">
-      {group.journals.map((journal) => (
-        <li key={journal.journalId}>
-          <Link
-            className="text-link"
-            href={`/transactions/${group.id}?journal=${journal.journalId}`}
-          >
-            {journal.description}
-          </Link>
-          <span className="muted-note">
-            {" "}
-            · Journal {journal.journalId} · order {journal.order}
-            {journal.reconciled ? " · reconciled" : ""}
-          </span>
-          <div>
-            <MoneyDisplay
-              amount={journal.amount}
-              currency={journal.currencyCode}
-              decimalPlaces={journal.decimalPlaces}
-            />
-            {journal.foreignAmount && journal.foreignCurrencyCode ? (
-              <>
-                {" "}
-                <span className="muted-note">foreign</span>{" "}
-                <MoneyDisplay
-                  amount={journal.foreignAmount}
-                  currency={journal.foreignCurrencyCode}
-                  decimalPlaces={journal.foreignDecimalPlaces}
-                />
-              </>
-            ) : null}
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
+const TYPES = new Set(["withdrawal", "deposit", "transfer"]);
 
 export default async function TransactionsPage({
   searchParams,
 }: {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
+  searchParams: SearchParams;
 }) {
-  const resolved = await searchParams;
-  const pick = (key: string) =>
-    Array.isArray(resolved[key]) ? resolved[key][0] : resolved[key];
-  const rawType = pick("type");
-  const type = TRANSACTION_TYPES.some((item) => item.value === rawType)
-    ? (rawType as string)
-    : "default";
-  const start = /^\d{4}-\d{2}-\d{2}$/.test(pick("start") ?? "")
-    ? (pick("start") as string)
-    : "";
-  const end = /^\d{4}-\d{2}-\d{2}$/.test(pick("end") ?? "")
-    ? (pick("end") as string)
-    : "";
-  const requestedPage = Number(pick("page") ?? 1);
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
-
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context) {
-    return (
-      <div className="page-stack">
-        <section className="panel">
-          <p className="eyebrow">Transactions</p>
-          <h1>Connect to read transactions</h1>
-          <p>
-            Transaction lists and detail are read from your Firefly backend with
-            your own session.
-          </p>
-          <Link className="button-link" href="/">
-            Connect account
-          </Link>
-        </section>
-      </div>
-    );
-  }
-  if (context.compatibility.status !== "verified") {
-    return (
-      <ErrorState level={1} title="Transactions are blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  }
-
-  let list;
-  try {
-    list = await listTransactions(context.client, { type, start, end, page });
-  } catch {
-    return (
-      <ErrorState level={1} title="Transactions could not be loaded">
-        <p>Check the connection and date filters, then try again.</p>
-      </ErrorState>
-    );
-  }
+  const { client, today } = await openPage();
+  const params = await searchParams;
+  const period = resolvePeriod(params.period, today);
+  const type = one(params.type) ?? "";
+  const filters: FeedFilters = {
+    q: (one(params.q) ?? "").slice(0, 200),
+    type: TYPES.has(type) ? (type as FeedFilters["type"]) : "",
+    category: one(params.category) ?? "",
+    accountId: one(params.account) ?? "",
+    budget: one(params.budget) ?? "",
+    tag: one(params.tag) ?? "",
+  };
+  const page = Math.max(1, Number.parseInt(one(params.page) ?? "1", 10) || 1);
+  const [feed, options, open] = await Promise.all([
+    loadFeed(client, filters, period, page),
+    loadEntryOptions(client),
+    settle(
+      loadFeed(client, { ...NO_FILTERS, category: "none" }, period, 1, 1).then(
+        (result) => result.total,
+      ),
+      0,
+    ),
+  ]);
+  const filtered = Object.values(filters).some(Boolean);
+  const href = (target: number, changes: Record<string, string> = {}) => {
+    const next = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      const single = one(value);
+      if (single && key !== "page") next.set(key, single);
+    }
+    if (target > 1) next.set("page", String(target));
+    for (const [key, value] of Object.entries(changes)) next.set(key, value);
+    return `/transactions?${next}`;
+  };
 
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Transactions"
-        title="Transaction history"
-        lede="Groups and individual journals keep distinct identities. Split totals are not summed again in the frontend."
-        actions={
-          <Link className="button-link" href="/transactions/new">
-            New transaction
-          </Link>
-        }
+    <div className="k-page">
+      <PageHead
+        title="Transactions"
+        lede={`${feed.total} ${feed.total === 1 ? "transaction" : "transactions"}${filtered ? " found" : ""}`}
+      >
+        <PeriodNav period={period.key} today={today} />
+      </PageHead>
+      <FeedFilterBar
+        categories={options.categories}
+        accounts={options.accounts}
+        budgets={options.budgets.map((budget) => budget.name)}
+        uncategorised={open}
       />
-
-      <FilterBar>
-        <form className="search-form" action="/transactions" method="get">
-          <div className="field-group">
-            <label className="field-label" htmlFor="tx-type">
-              Transaction type
-            </label>
-            <select
-              className="select"
-              id="tx-type"
-              name="type"
-              defaultValue={type}
-            >
-              {TRANSACTION_TYPES.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field-group">
-            <label className="field-label" htmlFor="tx-start">
-              Start date (optional)
-            </label>
-            <DateInput id="tx-start" name="start" defaultValue={start} />
-          </div>
-          <div className="field-group">
-            <label className="field-label" htmlFor="tx-end">
-              End date (optional)
-            </label>
-            <DateInput id="tx-end" name="end" defaultValue={end} />
-          </div>
-          <button className="button-link" type="submit">
-            Apply filters
-          </button>
-          <Link className="text-link" href="/transactions">
-            All time, all default types
-          </Link>
-        </form>
-      </FilterBar>
-
-      <section className="panel">
-        <h2>Results</h2>
-        <p className="result-meta">
-          <Status kind="neutral">
-            Page total {list.groups.length} group
-            {list.groups.length === 1 ? "" : "s"}
-          </Status>
-          {list.total !== null ? (
-            <Status kind="neutral">Pagination total {list.total}</Status>
-          ) : null}
-        </p>
-        {list.groups.length === 0 ? (
-          <PermissionState title="No matching transactions">
-            <p>
-              No transaction groups matched this type and date range. Filters
-              are retained in the URL.
-            </p>
-          </PermissionState>
-        ) : (
-          <div
-            className="table-scroll"
-            tabIndex={0}
-            role="region"
-            aria-label="Transaction groups"
+      <section className="k-card k-card--feed" aria-label="Transactions">
+        {feed.items.length > 0 ? (
+          <FeedList
+            items={feed.items}
+            today={today}
+            categories={options.categories}
+            budgets={options.budgets}
+            selectable
+            heading="h2"
+          />
+        ) : filters.category === "none" ? (
+          <Empty icon="check" title="Everything has a category">
+            Nothing left to sort in {period.label}.
+          </Empty>
+        ) : filtered ? (
+          <Empty
+            icon="search"
+            title="No matches"
+            action={
+              period.kind === "all" ? undefined : (
+                <Link className="k-btn" href={href(1, { period: "all" })}>
+                  Search all time
+                </Link>
+              )
+            }
           >
-            <table className="data-table">
-              <caption>Transaction groups</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Group and splits</th>
-                  <th scope="col">Date</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Accounts</th>
-                  <th scope="col">Classification</th>
-                </tr>
-              </thead>
-              <tbody>
-                {list.groups.map((group) => {
-                  const first = group.journals[0];
-                  return (
-                    <tr key={group.id}>
-                      <td>
-                        <Link
-                          className="text-link"
-                          href={`/transactions/${group.id}`}
-                        >
-                          {group.title}
-                        </Link>
-                        <span className="muted-note"> Group ID {group.id}</span>
-                        <JournalSummary group={group} />
-                      </td>
-                      <td>
-                        {first ? formatDisplayDate(first.date) : "Not reported"}
-                      </td>
-                      <td>
-                        {group.journals
-                          .map((journal) => transactionTypeLabel(journal.type))
-                          .filter(
-                            (value, index, all) => all.indexOf(value) === index,
-                          )
-                          .join(", ")}
-                      </td>
-                      <td>
-                        {group.journals.map((journal) => {
-                          const href = accountHref(
-                            journal.sourceId,
-                            journal.sourceType,
-                          );
-                          return (
-                            <div key={`${journal.journalId}-accounts`}>
-                              {href ? (
-                                <Link className="text-link" href={href}>
-                                  {journal.sourceName}
-                                </Link>
-                              ) : (
-                                journal.sourceName
-                              )}{" "}
-                              →{" "}
-                              {accountHref(
-                                journal.destinationId,
-                                journal.destinationType,
-                              ) ? (
-                                <Link
-                                  className="text-link"
-                                  href={
-                                    accountHref(
-                                      journal.destinationId,
-                                      journal.destinationType,
-                                    ) as string
-                                  }
-                                >
-                                  {journal.destinationName}
-                                </Link>
-                              ) : (
-                                journal.destinationName
-                              )}
-                            </div>
-                          );
-                        })}
-                      </td>
-                      <td>
-                        {group.journals.map((journal) => (
-                          <div key={`${journal.journalId}-classification`}>
-                            {journal.categoryName ?? "Uncategorized"}
-                            {journal.budgetName
-                              ? ` · ${journal.budgetName}`
-                              : ""}
-                            {journal.billName ? ` · ${journal.billName}` : ""}
-                            {journal.tags.length > 0
-                              ? ` · ${journal.tags.join(", ")}`
-                              : ""}
-                          </div>
-                        ))}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+            No transaction in {period.label} fits these filters.
+          </Empty>
+        ) : (
+          <Empty
+            icon="swap"
+            title={`Nothing in ${period.label}`}
+            action={<AddButton />}
+          >
+            Transactions you add or import show up here.
+          </Empty>
         )}
-
-        <nav className="pager" aria-label="Transaction pages">
+      </section>
+      {feed.pages > 1 ? (
+        <nav className="k-pages" aria-label="Pages">
           {page > 1 ? (
-            <Link
-              className="text-link"
-              href={href({ type, start, end, page: page - 1 })}
-            >
-              Previous page
+            <Link className="k-btn" href={href(page - 1)}>
+              Newer
             </Link>
           ) : (
-            <span className="muted-note">Previous page</span>
+            <span />
           )}
-          <span>
-            Page {list.page} of {list.pageCount}
+          <span className="k-muted">
+            Page {feed.page} of {feed.pages}
           </span>
-          {page < list.pageCount ? (
-            <Link
-              className="text-link"
-              href={href({ type, start, end, page: page + 1 })}
-            >
-              Next page
+          {page < feed.pages ? (
+            <Link className="k-btn" href={href(page + 1)}>
+              Older
             </Link>
           ) : (
-            <span className="muted-note">Next page</span>
+            <span />
           )}
         </nav>
-      </section>
+      ) : null}
     </div>
   );
 }

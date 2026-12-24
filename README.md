@@ -2,7 +2,16 @@
 
 An English Next.js App Router frontend for the **unmodified official Firefly III 6.7.9 backend**, with Firefly branding and the Verdelo visual direction. The frontend and backend are served from separate public domains in one Compose deployment. Backend identity screens (login, registration, password reset, MFA, profile/security, PAT/OAuth client and cron-token management) remain native handoffs.
 
-Supported now: search/autocomplete, accounts and liabilities, transaction reads/editor with splits, links, budgets, subscriptions, savings goals, categories/tags/object groups, attachments, rules, recurrences, webhooks (when enabled), chart/insight aggregates, settings and an optional AI assistant with approval-gated Firefly tools. The assistant is disabled unless `AI_ASSISTANT_ENABLED=true`; provider URL, model and API key are configured per user in Assistant settings and stored in SQLite. Reconciliation, repository report families, notification credentials, owner-only writes and bulk helper workflows remain explicitly documented residuals. This is a scoped release, not a full native-parity claim.
+What it is for, day to day:
+
+- **Add** a transaction from anywhere (`N`), with the usual account and category filled in, and undo it.
+- **Overview**: net worth, this month, what is left in budgets, what is still to pay, what has no category.
+- **Transactions**: search and filter, set categories in the list, change many at once.
+- **Accounts** with a statement check, **budgets**, **subscriptions**, **savings goals** and **insights** by month, year or all time.
+- **Categories, tags, rules and recurring transactions**, plus currencies, links, files, webhooks, export and users under Settings.
+- An optional **assistant** (off by default) that asks before it changes anything.
+
+It works on a phone and can be installed from the browser. There is also a separate phone app in [mobile](mobile/README.md). Limits set by the backend's API are listed in [plans/PARITY-GAPS.md](plans/PARITY-GAPS.md).
 
 ## Development
 
@@ -10,10 +19,11 @@ Use Node.js `26.13.0` and npm `12.2.2` (`.nvmrc` and `package.json`):
 
 ```sh
 npm ci
-npm run dev
+npm run dev:stack   # the app plus a disposable Firefly III with demo data (needs Docker)
+npm run check       # everything that must be green
 ```
 
-Useful checks: `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run test:unit`, `npm run build`, `npm run test:browser`. See [docs/TESTING.md](docs/TESTING.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+`npm run dev` starts only the app, for a backend of your own. See [docs/TESTING.md](docs/TESTING.md) and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Container image publishing
 
@@ -26,6 +36,13 @@ ghcr.io/adampisula/firefly-iii-ui:main
 ```
 
 The workflow uses the repository `GITHUB_TOKEN`; no PAT or registry secret is required. Package visibility follows the repository/package settings in GitHub: public packages need no pull authentication, while private packages require `docker login ghcr.io` with a token that has `read:packages`. Platform images are `linux/amd64` and `linux/arm64`, with provenance and SBOM attestations.
+
+An image can also be built and pushed to a registry of your own; the version in `package.json` is the tag:
+
+```sh
+docker build -t <registry>/adampisula/firefly-iii-ui:6.7.9-frontend.0.1.0 .
+docker push <registry>/adampisula/firefly-iii-ui:6.7.9-frontend.0.1.0
+```
 
 ## Deployment
 

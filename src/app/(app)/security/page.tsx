@@ -1,111 +1,66 @@
-import Link from "next/link";
-import { getCurrentAuth } from "@/lib/auth/service";
-import { getServerEnvironment } from "@/lib/server-env";
-import { PageHeader } from "@/components/ui/primitives";
+import type { Metadata } from "next";
+import { Notice, PageHead } from "@/components/kit/page";
+import { Icon } from "@/components/ui/icon";
+import { backendPublicUrl, openPage } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
-
-function backendPublicUrlOrNull(): string | null {
-  try {
-    return getServerEnvironment()
-      .backendPublicUrl.toString()
-      .replace(/\/$/, "");
-  } catch {
-    return null;
-  }
-}
+export const metadata: Metadata = { title: "Account and security" };
 
 const LINKS = [
+  ["/profile/change-password", "lock", "Password", "Change your password"],
+  ["/mfa/index", "shield", "Two-factor", "Ask for a code when signing in"],
+  ["/profile/oauth", "key", "Access tokens", "See and revoke connected apps"],
+  ["/profile/change-email", "user", "Email address", "Used to sign in"],
   [
-    "Login and logout",
-    "/login",
-    "Native login/logout and remote-auth redirects.",
-  ],
-  [
-    "Registration",
-    "/register",
-    "Registration and invitation acceptance are backend-owned.",
-  ],
-  [
-    "Password reset",
-    "/password/reset",
-    "Request and complete password reset emails natively.",
-  ],
-  [
-    "Profile and email",
-    "/profile",
-    "Change email, confirm/undo and profile security natively.",
-  ],
-  [
-    "Change password",
-    "/profile/change-password",
-    "Change password and invalidate other sessions natively.",
-  ],
-  [
-    "Multi-factor authentication",
-    "/mfa/index",
-    "Enroll, verify, disable MFA and manage backup codes natively.",
-  ],
-  [
-    "Personal access tokens",
-    "/profile/oauth",
-    "List, create and revoke PATs and manage OAuth clients/secrets.",
-  ],
-  [
-    "Delete account",
-    "/profile",
-    "Account deletion remains a native backend confirmation flow.",
+    "/preferences",
+    "bell",
+    "Notifications",
+    "Which messages Firefly III sends, and where",
   ],
 ] as const;
 
 export default async function SecurityPage() {
-  const auth = await getCurrentAuth();
-  const backend = backendPublicUrlOrNull();
+  await openPage();
+  const backend = backendPublicUrl();
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Security and identity"
-        title="Trusted native identity handoffs"
-        lede="Firefly owns identity validation, MFA, recovery, profile security and token/client lifecycle. These links open the native backend in a separate session; no token or secret is placed in a URL."
+    <div className="k-page k-narrow">
+      <PageHead
+        title="Account and security"
+        lede="These live in Firefly III itself, so they open there."
+        back={{ href: "/settings", label: "Settings" }}
       />
-      <section className="panel">
-        <p>
-          {auth.session
-            ? `Frontend session connected as ${auth.session.user.email}.`
-            : "No frontend account is connected."}
-        </p>
-      </section>
-      <section className="panel">
-        <h2>Native account and security links</h2>
-        {backend ? (
-          <ul className="link-list">
-            {LINKS.map(([label, path, description]) => (
-              <li key={path}>
-                <a
-                  className="text-link"
-                  href={`${backend}${path}`}
-                  rel="noreferrer"
-                >
-                  {label}
-                </a>
-                <p className="muted-note">{description}</p>
+      {backend ? (
+        <section className="k-card k-card--flush">
+          <ul className="k-list">
+            {LINKS.map(([path, icon, label, text]) => (
+              <li className="k-item" key={path}>
+                <span className="k-ico" aria-hidden="true">
+                  <Icon name={icon} size={19} />
+                </span>
+                <div className="k-item__main">
+                  <a
+                    className="k-item__title"
+                    href={`${backend}${path}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {label}
+                  </a>
+                  <div className="k-item__sub">
+                    <span>{text}</span>
+                  </div>
+                </div>
+                <span className="k-item__end k-muted" aria-hidden="true">
+                  <Icon name="arrowUR" size={17} />
+                </span>
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="muted-note">
-            Set BACKEND_PUBLIC_URL to enable trusted native links.
-          </p>
-        )}
-        <p className="muted-note">
-          The frontend does not proxy, store or replay backend
-          sessions/passwords. Identity errors and permission checks stay on the
-          backend.
-        </p>
-        <Link className="text-link" href="/settings">
-          Back to settings
-        </Link>
-      </section>
+        </section>
+      ) : (
+        <Notice>
+          Open your Firefly III address and go to your profile there.
+        </Notice>
+      )}
     </div>
   );
 }

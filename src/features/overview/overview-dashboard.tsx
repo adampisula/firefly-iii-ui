@@ -1,456 +1,430 @@
-import { formatDisplayDate } from "@/lib/finance/dates";
 import Link from "next/link";
+import type { ReactNode } from "react";
+import { AddButton } from "@/components/kit/add-button";
+import { FlowChart, TrendChart } from "@/components/kit/charts";
 import {
-  BarChart,
-  EmptyState,
-  LineChart,
-  MoneyDisplay,
-  PageHeader,
-  ProgressRow,
-  StatGrid,
-  StatTile,
-  Status,
-  type ChartPoint,
-} from "@/components/ui/primitives";
-import { accountTypeLabel } from "@/features/accounts/service";
-import {
-  chartLabel,
-  summaryByKind,
-  type OverviewBudget,
-  type OverviewData,
-  type SummaryEntry,
-} from "./service";
+  CardHead,
+  categoryIcon,
+  Empty,
+  Meter,
+  Notice,
+  PageHead,
+} from "@/components/kit/page";
+import { PeriodNav } from "@/components/kit/period-nav";
+import { Icon } from "@/components/ui/icon";
+import { MoneyDisplay } from "@/components/kit/money";
+import { BudgetMeter } from "@/features/budgets/budget-line";
+import { budgetTone, monthPace } from "@/features/budgets/month";
+import { BillRow } from "@/features/subscriptions/bill-row";
+import { FeedList } from "@/features/transactions/feed-list";
+import { absolute, addAmounts, negate } from "@/lib/finance/decimal";
+import type { Period } from "@/lib/period";
+import type { OverviewData } from "./service";
 
-const SUMMARY_ORDER = [
-  { kind: "net-worth", label: "Net worth" },
-  { kind: "balance", label: "Balance" },
-  { kind: "left-to-spend", label: "Left to spend" },
-  { kind: "spent", label: "Spent" },
-  { kind: "earned", label: "Earned" },
-  { kind: "bills-unpaid", label: "Unpaid bills" },
-] as const;
-
-function summaryLabel(kind: string): string {
-  return (
-    SUMMARY_ORDER.find((entry) => entry.kind === kind)?.label ??
-    kind.replaceAll("-", " ")
+export function OverviewDashboard({
+  data,
+  period,
+  today,
+}: {
+  data: OverviewData;
+  period: Period;
+  today: string;
+}) {
+  const { code, decimalPlaces } = data.primary;
+  const money = (amount: string, currency = code, places = decimalPlaces) => (
+    <MoneyDisplay amount={amount} currency={currency} decimalPlaces={places} />
   );
-}
-
-function toChartPoints(
-  points: readonly {
-    label: string;
-    value: string;
-    currencyCode: string;
-    decimalPlaces: number;
-  }[],
-): ChartPoint[] {
-  return points.map((point) => ({
-    label: point.label,
-    amount: point.value,
-    currency: point.currencyCode,
-    decimalPlaces: point.decimalPlaces,
-  }));
-}
-
-function spentFor(budget: OverviewBudget, currencyCode: string): string | null {
-  return (
-    budget.budget.spent.find((spent) => spent.currencyCode === currencyCode)
-      ?.sum ?? null
+  const keep = period.current ? "" : `?period=${period.key}`;
+  const month = data.months[data.months.length - 1];
+  const totals = month.byCurrency[code] ?? {};
+  const others = Object.entries(month.byCurrency).filter(
+    ([currency]) => currency !== code,
   );
-}
-
-function budgetCurrency(budget: OverviewBudget): string {
-  return (
-    budget.limit?.currencyCode ||
-    budget.budget.spent[0]?.currencyCode ||
-    budget.budget.currencyCode ||
-    "EUR"
+  const worth = data.months.flatMap(({ period: item, byCurrency }) =>
+    byCurrency[code]?.["net-worth"]
+      ? [
+          {
+            date: item.current ? today : item.end,
+            value: byCurrency[code]["net-worth"],
+          },
+        ]
+      : [],
   );
-}
+  // Months before the first transaction would draw a flat line at zero.
+  const firstUsed = worth.findIndex((point) => /[1-9]/.test(point.value));
+  const trend = firstUsed < 0 ? [] : worth.slice(firstUsed);
+  const now = trend[trend.length - 1]?.value ?? totals["net-worth"] ?? "0";
+  const before = trend[trend.length - 2]?.value;
+  const change = before
+    ? addAmounts([now, negate(before)], decimalPlaces)
+    : null;
 
-function budgetDecimals(budget: OverviewBudget): number {
-  return (
-    budget.limit?.decimalPlaces ??
-    budget.budget.spent[0]?.decimalPlaces ??
-    budget.budget.decimalPlaces ??
-    2
-  );
-}
+  const income = totals.earned ?? "0";
+  const spent = absolute(totals.spent ?? "0");
+  const net = addAmounts([income, negate(spent)], decimalPlaces);
 
-function SummaryTiles({ entries }: { entries: readonly SummaryEntry[] }) {
-  return (
-    <StatGrid>
-      {entries.map((entry) => (
-        <StatTile
-          key={entry.key}
-          label={`${summaryLabel(entry.kind)}${entry.currencyCode ? ` (${entry.currencyCode})` : ""}`}
-          value={
-            <MoneyDisplay
-              amount={entry.value}
-              currency={entry.currencyCode || "EUR"}
-              decimalPlaces={entry.decimalPlaces}
-            />
-          }
-          hint={entry.subTitle || entry.title || "Reported by Firefly"}
-          tone={entry.kind === "spent" ? "warn" : "neutral"}
-        />
-      ))}
-    </StatGrid>
+  const pace = monthPace(period, today);
+  const limited = data.budgets
+    .filter((line) => line.limit)
+    .sort((left, right) => (right.ratio ?? 0) - (left.ratio ?? 0));
+  const over = limited.filter((line) => budgetTone(line.ratio, pace) === "bad");
+  const late = data.bills.filter((bill) => bill.state === "late");
+  const open = data.bills.filter((bill) => bill.state !== "paid");
+  const openTotal = addAmounts(
+    open
+      .filter((bill) => bill.currencyCode === code)
+      .map((bill) => bill.amount),
+    decimalPlaces,
   );
-}
 
-function BudgetProgress({ budgets }: { budgets: readonly OverviewBudget[] }) {
-  if (budgets.length === 0)
-    return (
-      <EmptyState title="No budgets reported">
-        Create a budget to see progress here.
-      </EmptyState>
-    );
-  return (
-    <div>
-      {budgets.map(({ budget, limit }) => {
-        const currency = budgetCurrency({ budget, limit });
-        const current = spentFor({ budget, limit }, currency) ?? "0";
-        const percentage =
-          limit && Number(limit.amount) > 0
-            ? (Number(current) / Number(limit.amount)) * 100
-            : null;
-        return (
-          <ProgressRow
-            key={budget.id}
-            label={budget.name}
-            current={current}
-            target={limit?.amount ?? null}
-            currency={currency}
-            decimalPlaces={budgetDecimals({ budget, limit })}
-            percentage={percentage}
-            detail={
-              percentage !== null
-                ? `${Math.round(percentage)}% of the current limit`
-                : "No period limit reported for this range."
-            }
-          />
-        );
-      })}
-    </div>
-  );
-}
+  const categories = data.categories
+    .filter((item) => item.currencyCode === code)
+    .map((item) => ({ ...item, amount: absolute(item.value) }))
+    .sort((left, right) => Number(right.amount) - Number(left.amount));
+  const top = Number(categories[0]?.amount ?? 0);
 
-export function OverviewDashboard({ data }: { data: OverviewData }) {
-  const orderedSummary = SUMMARY_ORDER.flatMap(({ kind }) =>
-    summaryByKind(data.summary, kind),
-  );
-  const transactions = data.transactions.slice(0, 8);
+  const tasks: {
+    key: string;
+    tone?: "warn";
+    icon: string;
+    text: ReactNode;
+    href: string;
+    action: string;
+  }[] = [
+    ...(data.uncategorised > 0
+      ? [
+          {
+            key: "uncategorised",
+            icon: "tag",
+            text:
+              data.uncategorised === 1
+                ? "1 transaction has no category"
+                : `${data.uncategorised} transactions have no category`,
+            href: `/transactions?category=none${period.current ? "" : `&period=${period.key}`}`,
+            action: "Sort",
+          },
+        ]
+      : []),
+    ...over.map((line) => ({
+      key: `budget-${line.budget.id}`,
+      tone: "warn" as const,
+      icon: "pie",
+      text: (
+        <>
+          {line.budget.name} is{" "}
+          {money(
+            absolute(line.left ?? "0"),
+            line.currencyCode,
+            line.decimalPlaces,
+          )}{" "}
+          over budget
+        </>
+      ),
+      href: `/budgets/${line.budget.id}${keep}`,
+      action: "Look",
+    })),
+    ...(late.length > 0
+      ? [
+          {
+            key: "late",
+            tone: "warn" as const,
+            icon: "calendar",
+            text:
+              late.length === 1
+                ? `${late[0].bill.name} was expected but not paid`
+                : `${late.length} bills were expected but not paid`,
+            href: `/subscriptions${keep}`,
+            action: "Check",
+          },
+        ]
+      : []),
+  ];
 
   return (
-    <div className="page-stack overview-stack">
-      <PageHeader
-        eyebrow="Overview"
-        title="Your money at a glance"
-        lede={
-          <>
-            {data.range.label} · {formatDisplayDate(data.range.start)} to{" "}
-            {formatDisplayDate(data.range.end)}
-          </>
-        }
-        actions={
-          <>
-            <Link className="button-link" href="/transactions/new">
-              New transaction
-            </Link>
-            <Link className="text-link" href="/search">
-              Search
-            </Link>
-          </>
-        }
-      />
+    <div className="k-page">
+      <PageHead title="Overview">
+        <PeriodNav period={period.key} today={today} monthsOnly />
+      </PageHead>
 
-      {data.errors.length > 0 ? (
-        <section className="panel" aria-label="Partial data warnings">
-          <Status kind="warning">Some sections could not be loaded</Status>
-          <ul>
-            {data.errors.map((error) => (
-              <li key={error}>{error}</li>
-            ))}
-          </ul>
-          <p className="muted-note">
-            Successful sections remain available. Check the connection before
-            retrying.
-          </p>
-        </section>
+      {data.missing.length > 0 ? (
+        <Notice tone="warn">
+          Could not load {data.missing.join(", ")}. Reload to try again.
+        </Notice>
       ) : null}
 
-      {orderedSummary.length > 0 ? (
-        <SummaryTiles entries={orderedSummary} />
-      ) : (
-        <section className="panel">
-          <EmptyState title="No summary data reported">
-            Firefly did not return summary values for this range and currency.
-            Choose another date range or check the connection.
-          </EmptyState>
+      <div className="k-grid k-grid--main k-grid--even">
+        <section className="k-card" aria-labelledby="worth">
+          <div className="k-figure">
+            <span id="worth">
+              Net worth{period.current ? "" : ` at the end of ${period.label}`}
+            </span>
+            <strong className="k-hero k-num">{money(now)}</strong>
+            <small className="k-worth">
+              {change ? (
+                <span className={change.startsWith("-") ? "k-neg" : "k-pos"}>
+                  <MoneyDisplay
+                    amount={change}
+                    currency={code}
+                    decimalPlaces={decimalPlaces}
+                    signed
+                  />{" "}
+                  {period.current ? "so far this month" : "that month"}
+                </span>
+              ) : null}
+              {others
+                .filter(([, kinds]) => /[1-9]/.test(kinds["net-worth"] ?? ""))
+                .map(([currency, kinds]) => (
+                  <span key={currency}>
+                    plus {money(kinds["net-worth"], currency, 2)}
+                  </span>
+                ))}
+            </small>
+          </div>
+          <TrendChart
+            points={trend}
+            currency={code}
+            decimalPlaces={decimalPlaces}
+            label="Net worth over the last year"
+            height={232}
+          />
         </section>
-      )}
 
-      <div className="overview-chart-grid">
-        <section className="panel">
-          <LineChart
-            title="Balance over time"
-            summary={chartLabel(data.balance)}
-            points={toChartPoints(data.balance)}
-          />
-        </section>
-        <section className="panel">
-          <BarChart
-            title="Income"
-            summary={chartLabel(data.income)}
-            points={toChartPoints(data.income)}
-          />
-        </section>
-        <section className="panel">
-          <BarChart
-            title="Expenses"
-            summary={chartLabel(data.expense)}
-            points={toChartPoints(data.expense)}
+        <section className="k-card">
+          <CardHead title={period.current ? "This month" : period.label} />
+          <dl className="k-sum">
+            <div>
+              <dt>In</dt>
+              <dd className="k-num k-pos">{money(income)}</dd>
+            </div>
+            <div>
+              <dt>Out</dt>
+              <dd className="k-num">{money(negate(spent))}</dd>
+            </div>
+            <div>
+              <dt>{net.startsWith("-") ? "Short" : "Kept"}</dt>
+              <dd className="k-num">{money(net)}</dd>
+            </div>
+          </dl>
+          <FlowChart
+            months={data.months
+              .slice(-6)
+              .map(({ period: item, byCurrency }) => ({
+                key: item.key,
+                label: item.label,
+                income: byCurrency[code]?.earned ?? "0",
+                expense: absolute(byCurrency[code]?.spent ?? "0"),
+              }))}
+            currency={code}
+            decimalPlaces={decimalPlaces}
+            selected={period.key}
+            height={150}
           />
         </section>
       </div>
 
-      <section className="panel">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Money</p>
-            <h2>Accounts</h2>
-          </div>
-          <Link className="text-link" href="/accounts">
-            All accounts
-          </Link>
-        </div>
-        {data.accounts.length === 0 ? (
-          <EmptyState title="No active accounts reported">
-            Add an asset or liability account in Firefly to see balances here.
-          </EmptyState>
-        ) : (
-          <div
-            className="table-scroll"
-            tabIndex={0}
-            role="region"
-            aria-label="Dashboard accounts"
-          >
-            <table className="data-table">
-              <caption>Accounts included in this overview</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Account</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Balance</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.accounts.map((account) => (
-                  <tr key={account.id}>
-                    <td>
-                      <Link
-                        className="text-link"
-                        href={`/accounts/${account.id}`}
-                      >
-                        {account.name}
-                      </Link>
-                    </td>
-                    <td>{accountTypeLabel(account.type, account.role)}</td>
-                    <td>
-                      <MoneyDisplay
-                        amount={account.currentBalance}
-                        currency={account.currencyCode || "EUR"}
-                        decimalPlaces={account.decimalPlaces}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      {tasks.length > 0 ? (
+        <section className="k-card k-tasks" aria-label="Needs attention">
+          <ul className="k-list">
+            {tasks.map((task) => (
+              <li key={task.key}>
+                <Icon
+                  name={task.icon}
+                  size={18}
+                  style={{ color: task.tone ? "var(--warn)" : "var(--accent)" }}
+                />
+                <span>{task.text}</span>
+                <Link className="k-link" href={task.href}>
+                  {task.action}
+                  <span className="k-sr">: {task.text}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
-      <section className="panel">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Activity</p>
-            <h2>Recent transactions</h2>
-          </div>
-          <Link className="text-link" href="/transactions">
-            All transactions
-          </Link>
+      <div className="k-grid k-grid--main">
+        <div className="k-stack">
+          <section className="k-card">
+            <CardHead
+              title="Budgets"
+              note={
+                pace !== null && limited.length > 0
+                  ? "The line marks how far the month is"
+                  : undefined
+              }
+            >
+              <Link className="k-link" href={`/budgets${keep}`}>
+                All budgets
+              </Link>
+            </CardHead>
+            {limited.length > 0 ? (
+              <div className="k-meters">
+                {limited.slice(0, 6).map((line) => (
+                  <BudgetMeter
+                    key={line.budget.id}
+                    line={line}
+                    pace={pace}
+                    href={`/budgets/${line.budget.id}${keep}`}
+                  />
+                ))}
+              </div>
+            ) : (
+              <p className="k-hint">
+                No limits for {period.label}.{" "}
+                <Link href={`/budgets${keep}`}>Set some</Link> to see what you
+                can still spend.
+              </p>
+            )}
+          </section>
+          <section className="k-card k-card--feed">
+            <div className="k-card__head k-card__head--pad">
+              <h2>Recent transactions</h2>
+              <Link className="k-link" href={`/transactions${keep}`}>
+                All transactions
+              </Link>
+            </div>
+            {data.recent.length > 0 ? (
+              <FeedList items={data.recent} today={today} />
+            ) : (
+              <Empty
+                icon="swap"
+                title="No transactions yet"
+                action={<AddButton />}
+              >
+                Nothing was recorded in {period.label}.
+              </Empty>
+            )}
+          </section>
         </div>
-        {transactions.length === 0 ? (
-          <EmptyState title="No transactions in this range">
-            Adjust the date range or add a transaction.
-          </EmptyState>
-        ) : (
-          <div
-            className="table-scroll"
-            tabIndex={0}
-            role="region"
-            aria-label="Recent transactions"
-          >
-            <table className="data-table">
-              <caption>Recent transactions in the selected range</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Description</th>
-                  <th scope="col">Account</th>
-                  <th scope="col">Category or budget</th>
-                  <th scope="col">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                {transactions.map((group) => {
-                  const journal = group.journals[0];
-                  if (!journal) return null;
+
+        <div className="k-stack">
+          <section className="k-card k-card--flush">
+            <CardHead
+              title={period.current ? "Still to pay" : "Subscriptions"}
+              note={
+                open.length > 0 ? (
+                  <>About {money(openTotal)} to go</>
+                ) : undefined
+              }
+            >
+              <Link className="k-link" href={`/subscriptions${keep}`}>
+                All
+              </Link>
+            </CardHead>
+            {open.length > 0 ? (
+              <ul className="k-list">
+                {open.slice(0, 5).map((due) => (
+                  <BillRow key={due.key} due={due} today={today} />
+                ))}
+              </ul>
+            ) : (
+              <p className="k-hint k-pad">
+                {data.bills.length > 0
+                  ? "Every bill for this month is paid."
+                  : "No bills are expected this month."}
+              </p>
+            )}
+          </section>
+
+          <section className="k-card">
+            <CardHead title="Where it went">
+              <Link className="k-link" href={`/insights${keep}`}>
+                Insights
+              </Link>
+            </CardHead>
+            {categories.length > 0 ? (
+              <ul className="k-list k-bars">
+                {categories.slice(0, 6).map((item) => (
+                  <li key={item.id ?? item.label}>
+                    <Icon name={categoryIcon(item.label)} size={17} />
+                    <div className="k-meter-row">
+                      <span className="k-meter-row__top">
+                        {item.id ? (
+                          <Link href={`/categories/${item.id}${keep}`}>
+                            {item.label}
+                          </Link>
+                        ) : (
+                          <span>{item.label}</span>
+                        )}
+                        <span className="k-num">{money(item.amount)}</span>
+                      </span>
+                      <Meter
+                        ratio={top > 0 ? Number(item.amount) / top : 0}
+                        label={`${item.label} compared with the largest category`}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="k-hint">Nothing spent in a category yet.</p>
+            )}
+          </section>
+
+          {data.goals.length > 0 ? (
+            <section className="k-card">
+              <CardHead title="Savings goals">
+                <Link className="k-link" href="/piggy-banks">
+                  All
+                </Link>
+              </CardHead>
+              <div className="k-meters">
+                {data.goals.slice(0, 4).map((goal) => {
+                  const target = Number(goal.targetAmount);
                   return (
-                    <tr key={group.id}>
-                      <td>{formatDisplayDate(journal.date)}</td>
-                      <td>
-                        <Link
-                          className="text-link"
-                          href={`/transactions/${group.id}`}
-                        >
-                          {group.title || journal.description}
-                        </Link>
-                        {group.journals.length > 1 ? (
-                          <span className="muted-note">
-                            {" "}
-                            · split ({group.journals.length} journals)
-                          </span>
-                        ) : null}
-                      </td>
-                      <td>{journal.sourceName}</td>
-                      <td>
-                        {journal.categoryName ??
-                          journal.budgetName ??
-                          "Unassigned"}
-                      </td>
-                      <td>
-                        <MoneyDisplay
-                          amount={journal.amount}
-                          currency={journal.currencyCode || "EUR"}
-                          decimalPlaces={journal.decimalPlaces}
-                        />
-                      </td>
-                    </tr>
+                    <Link
+                      key={goal.id}
+                      className="k-meter-row"
+                      href={`/piggy-banks/${goal.id}`}
+                    >
+                      <span className="k-meter-row__top">
+                        <span>{goal.name}</span>
+                        <span className="k-num k-muted">
+                          {money(
+                            goal.currentAmount,
+                            goal.currencyCode,
+                            goal.decimalPlaces,
+                          )}
+                        </span>
+                      </span>
+                      <Meter
+                        ratio={
+                          target > 0 ? Number(goal.currentAmount) / target : 1
+                        }
+                        label={`${goal.name} saved`}
+                      />
+                    </Link>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+              </div>
+            </section>
+          ) : null}
 
-      <div className="overview-widget-grid">
-        <section className="panel">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Planning</p>
-              <h2>Budget progress</h2>
-            </div>
-            <Link className="text-link" href="/budgets">
-              Budgets
-            </Link>
-          </div>
-          <BudgetProgress budgets={data.budgets} />
-        </section>
-
-        <section className="panel">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Planning</p>
-              <h2>Upcoming subscriptions</h2>
-            </div>
-            <Link className="text-link" href="/subscriptions">
-              All subscriptions
-            </Link>
-          </div>
-          {data.bills.length === 0 ? (
-            <EmptyState title="No active subscriptions">
-              Expected payments appear here when Firefly reports them.
-            </EmptyState>
-          ) : (
-            <ul className="overview-list">
-              {data.bills.map((bill) => (
-                <li key={bill.id}>
-                  <div>
-                    <Link
-                      className="text-link"
-                      href={`/subscriptions/${bill.id}`}
-                    >
-                      {bill.name}
-                    </Link>
-                    <span className="muted-note">
-                      {bill.repeatFreq} ·{" "}
-                      {bill.nextExpectedMatch
-                        ? formatDisplayDate(bill.nextExpectedMatch)
-                        : "Not scheduled"}
+          <section className="k-card k-card--flush">
+            <CardHead title="Accounts">
+              <Link className="k-link" href="/accounts">
+                All
+              </Link>
+            </CardHead>
+            <ul className="k-list k-accounts">
+              {data.accounts.slice(0, 8).map((account) => (
+                <li key={account.id}>
+                  <Link href={`/accounts/${account.id}`}>
+                    <span>{account.name}</span>
+                    <span className="k-num">
+                      {money(
+                        account.currentBalance,
+                        account.currencyCode,
+                        account.decimalPlaces,
+                      )}
                     </span>
-                  </div>
-                  <span className="overview-list-amount">
-                    <MoneyDisplay
-                      amount={bill.amountMin}
-                      currency={bill.currencyCode || "EUR"}
-                      decimalPlaces={bill.decimalPlaces}
-                    />
-                    {" – "}
-                    <MoneyDisplay
-                      amount={bill.amountMax}
-                      currency={bill.currencyCode || "EUR"}
-                      decimalPlaces={bill.decimalPlaces}
-                    />
-                  </span>
+                  </Link>
                 </li>
               ))}
             </ul>
-          )}
-        </section>
-
-        <section className="panel">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Planning</p>
-              <h2>Savings goals</h2>
-            </div>
-            <Link className="text-link" href="/piggy-banks">
-              All goals
-            </Link>
-          </div>
-          {data.piggyBanks.length === 0 ? (
-            <EmptyState title="No savings goals">
-              Piggy banks and reserved amounts appear here.
-            </EmptyState>
-          ) : (
-            <div>
-              {data.piggyBanks.map((piggy) => {
-                const account = piggy.accounts[0];
-                return (
-                  <ProgressRow
-                    key={piggy.id}
-                    label={piggy.name}
-                    current={account?.currentAmount ?? piggy.currentAmount}
-                    target={piggy.targetAmount || null}
-                    currency={account?.currencyCode || "EUR"}
-                    decimalPlaces={account?.decimalPlaces ?? 2}
-                    percentage={piggy.percentage}
-                    detail={
-                      piggy.targetDate
-                        ? `Target date ${formatDisplayDate(piggy.targetDate)}`
-                        : "No target date reported"
-                    }
-                  />
-                );
-              })}
-            </div>
-          )}
-        </section>
+          </section>
+        </div>
       </div>
     </div>
   );

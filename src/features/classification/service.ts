@@ -1,8 +1,4 @@
 import type { createApiClient } from "../../lib/api/client.ts";
-import {
-  mapTransactionList,
-  type TransactionList,
-} from "../transactions/service.ts";
 
 export type ApiClient = ReturnType<typeof createApiClient>;
 export interface CategoryRecord {
@@ -88,14 +84,13 @@ export function mapObjectGroups(payload: unknown): ObjectGroupRecord[] {
     return id && title ? [{ id, title, order: num(attributes.order) }] : [];
   });
 }
-export function mapObjectGroup(payload: unknown): ObjectGroupRecord | null {
-  return mapObjectGroups({ data: [asRecord(payload).data] })[0] ?? null;
-}
 
 export async function listCategories(
   client: ApiClient,
 ): Promise<CategoryRecord[]> {
-  const r = await client.request("categories.index", { query: { limit: 100 } });
+  const r = await client.request("categories.index", {
+    query: { limit: 1000 },
+  });
   return mapCategories(r.data);
 }
 export async function getCategory(
@@ -107,18 +102,8 @@ export async function getCategory(
   });
   return mapCategory(r.data);
 }
-export async function categoryTransactions(
-  client: ApiClient,
-  id: string,
-): Promise<TransactionList> {
-  const r = await client.request("categories.transactions", {
-    pathParameters: { category: id },
-    query: { limit: 25 },
-  });
-  return mapTransactionList(r.data);
-}
 export async function listTags(client: ApiClient): Promise<TagRecord[]> {
-  const r = await client.request("tags.index", { query: { limit: 100 } });
+  const r = await client.request("tags.index", { query: { limit: 1000 } });
   return mapTags(r.data);
 }
 export async function getTag(
@@ -130,56 +115,11 @@ export async function getTag(
   });
   return mapTag(r.data);
 }
-export async function tagTransactions(
-  client: ApiClient,
-  tag: string,
-): Promise<TransactionList> {
-  const r = await client.request("tags.transactions", {
-    pathParameters: { tagOrId: tag },
-    query: { limit: 25 },
-  });
-  return mapTransactionList(r.data);
-}
 export async function listObjectGroups(
   client: ApiClient,
 ): Promise<ObjectGroupRecord[]> {
   const r = await client.request("object-groups.index", {
-    query: { limit: 100 },
+    query: { limit: 1000 },
   });
   return mapObjectGroups(r.data);
-}
-export async function getObjectGroup(
-  client: ApiClient,
-  id: string,
-): Promise<ObjectGroupRecord | null> {
-  const r = await client.request("object-groups.show", {
-    pathParameters: { objectGroup: id },
-  });
-  return mapObjectGroup(r.data);
-}
-export async function objectGroupPiggyBanks(
-  client: ApiClient,
-  id: string,
-): Promise<{ id: string; name: string }[]> {
-  const r = await client.request("object-groups.piggy-banks", {
-    pathParameters: { objectGroup: id },
-    query: { limit: 100 },
-  });
-  return mapCategories(r.data).map((item) => ({
-    id: item.id,
-    name: item.name,
-  }));
-}
-export async function objectGroupBills(
-  client: ApiClient,
-  id: string,
-): Promise<{ id: string; name: string }[]> {
-  const r = await client.request("object-groups.bills", {
-    pathParameters: { objectGroup: id },
-    query: { limit: 100 },
-  });
-  return mapCategories(r.data).map((item) => ({
-    id: item.id,
-    name: item.name,
-  }));
 }

@@ -1,10 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Button, Status } from "@/components/ui/primitives";
+import { ConfirmButton } from "@/components/kit/sheet";
+import { Icon } from "@/components/ui/icon";
 import { REASONING_EFFORTS } from "@/lib/assistant/config";
 import type {
   AssistantApprovalView,
@@ -36,8 +36,19 @@ const SUGGESTIONS = [
   "Where did I spend the most this month?",
   "How are my budgets doing right now?",
   "Compare my income and expenses this year.",
-  "Can I afford a 2,000 SEK purchase next month?",
+  "Which subscriptions cost me the most per year?",
 ];
+
+const DID = {
+  read: "Looked at",
+  approved: "Changed",
+  denied: "Skipped",
+  error: "Failed:",
+} as const;
+
+function toolLabel({ name, status }: AssistantToolEventView): string {
+  return `${DID[status]} ${name.replace(/^firefly_/, "").replaceAll("_", " ")}`;
+}
 
 function parseEvents(buffer: string): { events: StreamEvent[]; rest: string } {
   const blocks = buffer.split("\n\n");
@@ -123,7 +134,6 @@ export function AssistantChat({
   };
 
   const deleteConversation = async (id: string) => {
-    if (!window.confirm("Delete this conversation?")) return;
     const response = await fetch(`/api/assistant/conversations/${id}`, {
       method: "DELETE",
     });
@@ -140,7 +150,7 @@ export function AssistantChat({
     if (!text || busy) return;
     setBusy(true);
     setError(null);
-    setStatus("Sending...");
+    setStatus("Sending…");
     setApproval(null);
     setToolEvents([]);
     setDraft("");
@@ -215,7 +225,7 @@ export function AssistantChat({
               body: event.body,
               summary: event.summary ?? "Write operation",
             });
-            setStatus("Waiting for approval...");
+            setStatus("Waiting for approval…");
           } else if (event.type === "delta" && event.text) {
             assistantTextRef.current += event.text;
             setMessages((current) => {
@@ -280,20 +290,26 @@ export function AssistantChat({
       return;
     }
     setApproval(null);
-    setStatus(approve ? "Applying approved action..." : "Skipping action...");
+    setStatus(approve ? "Applying approved action..." : "Skipping action…");
   };
 
   return (
     <div className={styles.assistantLayout}>
       <aside className={styles.conversationSidebar} aria-label="Conversations">
         <div className={styles.sidebarHeader}>
-          <strong>Conversations</strong>
-          <Button type="button" tone="quiet" onClick={newChat}>
+          <strong>Chats</strong>
+          <button
+            className="k-btn k-btn--sm"
+            type="button"
+            onClick={newChat}
+            disabled={activeId === null && messages.length === 0}
+          >
+            <Icon name="plus" size={16} />
             New chat
-          </Button>
+          </button>
         </div>
         {conversations.length === 0 ? (
-          <p className="muted-note">No saved conversations yet.</p>
+          <p className="k-hint">Your chats are kept here.</p>
         ) : (
           <ul className={styles.conversationList}>
             {conversations.map((conversation) => (
@@ -305,62 +321,41 @@ export function AssistantChat({
                   onClick={() => void loadConversation(conversation.id)}
                 >
                   <span>{conversation.title}</span>
-                  <small>{conversation.messageCount} messages</small>
                 </button>
-                <Button
-                  type="button"
-                  tone="quiet"
-                  className={styles.deleteConversation}
-                  aria-label={`Delete ${conversation.title}`}
-                  onClick={() => void deleteConversation(conversation.id)}
+                <ConfirmButton
+                  label="Delete"
+                  title={`Delete “${conversation.title}”?`}
+                  confirmLabel="Delete chat"
+                  className="k-btn k-btn--ghost k-btn--sm"
+                  onConfirm={() => deleteConversation(conversation.id)}
                 >
-                  Delete
-                </Button>
+                  <p>This cannot be undone.</p>
+                </ConfirmButton>
               </li>
             ))}
           </ul>
         )}
         <p className={styles.sidebarNote}>
-          History is stored in SQLite for this Firefly user. It is plaintext on
-          the server volume and expires after{" "}
-          {initialSettings.historyRetentionDays} days.
+          Deleted by themselves after {initialSettings.historyRetentionDays}{" "}
+          days.
         </p>
       </aside>
 
       <section className={styles.chatPanel} aria-label="Assistant chat">
-        <div className={styles.chatHeader}>
-          <div>
-            <p className={styles.chatEyebrow}>Firefly Assistant</p>
-            <h2>{initialSettings.model}</h2>
-          </div>
-          <div className={styles.chatBadges}>
-            <Status
-              kind={initialSettings.writeToolsEnabled ? "warning" : "neutral"}
-            >
-              {initialSettings.writeToolsEnabled
-                ? "Writes require approval"
-                : "Read-only"}
-            </Status>
-            <Link className="text-link" href="/assistant/settings">
-              Assistant settings
-            </Link>
-          </div>
-        </div>
-
         <div className={styles.transcript}>
           {messages.length === 0 ? (
             <div className={styles.welcome}>
-              <h3>Ask about your actual Firefly data</h3>
+              <h2>What do you want to know?</h2>
               <p>
-                The assistant can read accounts, transactions, budgets, bills,
-                insights and savings goals. Writes are only applied after you
-                approve the exact operation.
+                {initialSettings.writeToolsEnabled
+                  ? "It can look at everything in your books, and asks before it changes anything."
+                  : "It can look at everything in your books, but not change it."}
               </p>
               <div className={styles.suggestions}>
                 {[
                   ...SUGGESTIONS,
                   ...(initialSettings.writeToolsEnabled
-                    ? ["Create a savings goal for a holiday and add 500 SEK."]
+                    ? ["Create a savings goal for a holiday."]
                     : []),
                 ].map((suggestion) => (
                   <button
@@ -373,13 +368,6 @@ export function AssistantChat({
                   </button>
                 ))}
               </div>
-              {!initialSettings.writeToolsEnabled ? (
-                <p className="muted-note">
-                  Write tools are off. Enable them in Assistant settings to let
-                  the assistant create savings goals or move reserved money;
-                  every write still needs approval.
-                </p>
-              ) : null}
             </div>
           ) : (
             messages.map((message) => (
@@ -402,7 +390,7 @@ export function AssistantChat({
                   <ul className={styles.toolList}>
                     {message.toolEvents.map((event, index) => (
                       <li key={`${event.name}-${index}`}>
-                        {event.name}: {event.status}
+                        {toolLabel(event)}
                         {event.summary ? ` — ${event.summary}` : ""}
                       </li>
                     ))}
@@ -415,55 +403,54 @@ export function AssistantChat({
           {toolEvents.length > 0 ? (
             <div className={styles.liveTools} aria-live="polite">
               {toolEvents.map((event, index) => (
-                <span key={`${event.name}-${index}`}>
-                  {event.name}: {event.status}
-                </span>
+                <span key={`${event.name}-${index}`}>{toolLabel(event)}</span>
               ))}
             </div>
           ) : null}
 
           {approval ? (
             <div className={styles.approvalCard} role="alert">
-              <h3>Approval required</h3>
+              <h3>Make this change?</h3>
               <p>{approval.summary}</p>
-              <dl>
-                <dt>Operation</dt>
-                <dd>{approval.operation}</dd>
-                <dt>Method / path</dt>
-                <dd>
-                  {approval.method} {approval.path}
-                </dd>
-              </dl>
               <details>
-                <summary>Exact request</summary>
+                <summary>Show details</summary>
                 <pre>
                   {JSON.stringify(
-                    { query: approval.query, body: approval.body },
+                    {
+                      request: `${approval.method} ${approval.path}`,
+                      query: approval.query,
+                      body: approval.body,
+                    },
                     null,
                     2,
                   )}
                 </pre>
               </details>
-              <div className="button-row">
-                <Button type="button" onClick={() => void decide(true)}>
-                  Approve and apply
-                </Button>
-                <Button
+              <div className="k-actions">
+                <button
+                  className="k-btn k-btn--primary"
                   type="button"
-                  tone="quiet"
+                  onClick={() => void decide(true)}
+                >
+                  Yes, do it
+                </button>
+                <button
+                  className="k-btn"
+                  type="button"
                   onClick={() => void decide(false)}
                 >
-                  Deny
-                </Button>
+                  No
+                </button>
               </div>
-              <p className="muted-note">
-                No Firefly data is changed until you approve this exact request.
-              </p>
             </div>
           ) : null}
 
           {status ? <p className={styles.statusLine}>{status}</p> : null}
-          {error ? <Status kind="error">{error}</Status> : null}
+          {error ? (
+            <p className="k-error" role="alert">
+              {error}
+            </p>
+          ) : null}
         </div>
 
         <form
@@ -473,7 +460,7 @@ export function AssistantChat({
             void send(draft);
           }}
         >
-          <label className="visually-hidden" htmlFor="assistant-message">
+          <label className="k-sr" htmlFor="assistant-message">
             Message
           </label>
           <textarea
@@ -493,16 +480,16 @@ export function AssistantChat({
               event.preventDefault();
               void send(draft);
             }}
-            placeholder="Ask about spending, budgets, accounts, savings goals..."
-            rows={3}
+            placeholder="Ask about your money"
+            rows={2}
             maxLength={8000}
             disabled={busy}
           />
           <div className={styles.composerFooter}>
             <label className={styles.reasoningLabel}>
-              Reasoning
+              Thinking
               <select
-                className="select"
+                className="k-input"
                 value={reasoning}
                 onChange={(event) =>
                   setReasoning(
@@ -520,20 +507,24 @@ export function AssistantChat({
               </select>
             </label>
             {busy ? (
-              <Button
+              <button
+                className="k-btn"
                 type="button"
-                tone="quiet"
                 onClick={() => {
                   abortRef.current?.abort();
                   setStatus("Stopped.");
                 }}
               >
                 Stop
-              </Button>
+              </button>
             ) : (
-              <Button type="submit" disabled={!draft.trim()}>
+              <button
+                className="k-btn k-btn--primary"
+                type="submit"
+                disabled={!draft.trim()}
+              >
                 Send
-              </Button>
+              </button>
             )}
           </div>
         </form>

@@ -8,36 +8,7 @@ import {
   resolveAccent,
   validateAccent,
 } from "../src/lib/appearance.ts";
-import {
-  summaryByKind,
-  summaryEntries,
-} from "../src/features/overview/service.ts";
 import { mapSummary } from "../src/features/analysis/service.ts";
-
-test("overview summary entries preserve currencies and kinds", () => {
-  const summary = {
-    "net-worth-in-EUR": {
-      value: "1000.00",
-      currencyCode: "EUR",
-      decimalPlaces: 2,
-    },
-    "spent-in-USD": {
-      value: "12.345",
-      currencyCode: "USD",
-      decimalPlaces: 3,
-    },
-    "left-to-spend-in-EUR": {
-      value: "250.00",
-      currencyCode: "EUR",
-      decimalPlaces: 2,
-    },
-  };
-  const entries = summaryEntries(summary);
-  assert.equal(entries.length, 3);
-  assert.equal(summaryByKind(summary, "spent")[0]?.currencyCode, "USD");
-  assert.equal(summaryByKind(summary, "net-worth")[0]?.key, "net-worth-in-EUR");
-  assert.deepEqual(summaryByKind(summary, "missing"), []);
-});
 
 test("summary mapping reads monetary_value in keyed data objects", () => {
   const mapped = mapSummary({

@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { clearSession, verifyAndCreatePatSession } from "@/lib/auth/service";
+import {
+  clearSession,
+  renewSession,
+  verifyAndCreatePatSession,
+} from "@/lib/auth/service";
 
 export async function POST(request: NextRequest) {
   try {
@@ -28,6 +32,11 @@ export async function POST(request: NextRequest) {
       { status: 500 },
     );
   }
+}
+
+export async function PATCH() {
+  const renewed = await renewSession();
+  return NextResponse.json({ renewed }, { status: renewed ? 200 : 401 });
 }
 
 export async function DELETE() {

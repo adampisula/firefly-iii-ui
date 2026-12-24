@@ -2,7 +2,6 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Button, ErrorSummary, TextField } from "@/components/ui/primitives";
 
 export function ConnectForm({
   backendPublicUrl,
@@ -25,59 +24,81 @@ export function ConnectForm({
         body: JSON.stringify({ pat: token }),
       });
       const payload = (await response.json()) as { error?: string };
-      if (!response.ok) {
-        setError(payload.error ?? "The token could not be verified.");
+      if (response.ok) {
+        setToken("");
+        router.replace("/");
+        router.refresh();
         return;
       }
-      setToken("");
-      router.refresh();
+      setError(payload.error ?? "The token could not be verified.");
     } catch {
-      setError("The frontend could not reach its own connection handler.");
-    } finally {
-      setWorking(false);
+      setError("The server could not be reached. Try again in a moment.");
     }
+    setWorking(false);
   }
 
   return (
-    <form className="form-stack" onSubmit={connect}>
-      <p>
-        Connect your own Firefly III account with a personal access token. The
-        token is kept server-side in an encrypted, HttpOnly session cookie and
-        is never written to browser storage or the client bundle.
+    <form className="k-form" onSubmit={connect}>
+      <p className="k-muted" style={{ margin: 0 }}>
+        Paste a personal access token from your own Firefly III server.
       </p>
-      {error ? <ErrorSummary errors={[{ id: "pat", message: error }]} /> : null}
-      <TextField
-        id="pat"
-        label="Personal access token"
-        type="text"
-        value={token}
-        onChange={(event) => setToken(event.target.value)}
-        required
-        autoComplete="off"
-        hint="Create a token in your Firefly profile. It is sent only to this frontend's server handler."
-      />
-      <div className="button-row">
-        <Button type="submit" disabled={working || token.trim().length === 0}>
-          {working ? "Verifying..." : "Connect account"}
-        </Button>
-        {backendPublicUrl ? (
-          <a
-            className="text-link"
-            href={`${backendPublicUrl}/profile/oauth`}
-            rel="noreferrer"
-          >
-            Create a token in the native Firefly profile
-          </a>
-        ) : (
-          <span className="muted-note">
-            Native token links require BACKEND_PUBLIC_URL.
-          </span>
-        )}
+      <div className="k-field">
+        <label htmlFor="pat">Personal access token</label>
+        <input
+          className="k-input"
+          id="pat"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          required
+          autoFocus
+          value={token}
+          onChange={(event) => setToken(event.target.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "pat-error" : "pat-hint"}
+        />
+        {error ? (
+          <p className="k-error" id="pat-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <p className="k-hint" id="pat-hint">
+          It is encrypted in a cookie only this server can read, and lasts while
+          you keep using the app.
+        </p>
       </div>
-      <p className="muted-note">
-        Native login, registration, password reset, MFA and profile security
-        stay on your Firefly backend and use a separate backend session.
-      </p>
+      <button
+        className="k-btn k-btn--primary"
+        type="submit"
+        disabled={working || token.trim().length === 0}
+      >
+        {working ? "Connecting…" : "Connect"}
+      </button>
+      {backendPublicUrl ? (
+        <p className="k-hint">
+          No token yet?{" "}
+          <a href={`${backendPublicUrl}/profile/oauth`}>
+            Create one in your Firefly III profile
+          </a>
+          .
+        </p>
+      ) : null}
     </form>
+  );
+}
+
+export function DisconnectButton() {
+  const router = useRouter();
+  return (
+    <button
+      className="k-btn"
+      type="button"
+      onClick={async () => {
+        await fetch("/api/auth/session", { method: "DELETE" });
+        router.refresh();
+      }}
+    >
+      Use another token
+    </button>
   );
 }

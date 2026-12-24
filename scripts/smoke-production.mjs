@@ -46,7 +46,7 @@ try {
   const page = await request("/");
   assert.equal(page.status, 200);
   const html = await page.text();
-  assert.match(html, /<title>Firefly<\/title>/);
+  assert.match(html, /<title>(?:[^<]+ · )?Firefly<\/title>/);
 
   const assetPaths = new Set([
     ...Array.from(

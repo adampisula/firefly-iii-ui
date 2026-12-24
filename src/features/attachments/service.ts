@@ -13,14 +13,6 @@ export interface AttachmentRecord {
   createdAt: string | null;
   updatedAt: string | null;
 }
-export const ATTACHABLE_TYPES = [
-  { value: "Bill", label: "Subscription / bill" },
-  { value: "Budget", label: "Budget" },
-  { value: "Category", label: "Category" },
-  { value: "Tag", label: "Tag" },
-  { value: "PiggyBank", label: "Piggy bank" },
-  { value: "TransactionJournal", label: "Transaction journal" },
-] as const;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null
@@ -63,9 +55,6 @@ export function mapAttachments(payload: unknown): AttachmentRecord[] {
     ];
   });
 }
-export function mapAttachment(payload: unknown): AttachmentRecord | null {
-  return mapAttachments({ data: [asRecord(payload).data] })[0] ?? null;
-}
 export async function listAttachments(
   client: ApiClient,
 ): Promise<AttachmentRecord[]> {
@@ -73,13 +62,4 @@ export async function listAttachments(
     query: { limit: 100 },
   });
   return mapAttachments(r.data);
-}
-export async function getAttachment(
-  client: ApiClient,
-  id: string,
-): Promise<AttachmentRecord | null> {
-  const r = await client.request("attachments.show", {
-    pathParameters: { attachment: id },
-  });
-  return mapAttachment(r.data);
 }

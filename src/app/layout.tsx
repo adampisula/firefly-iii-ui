@@ -3,14 +3,15 @@ import type { ReactNode } from "react";
 import Script from "next/script";
 import { APPEARANCE_BOOTSTRAP_SCRIPT } from "@/lib/appearance";
 import { PrivacyProvider } from "@/components/shell/privacy-context";
-import { FieldHints } from "@/components/ui/field-hints";
 import "../styles/urbanist.css";
 import "../styles/tokens.css";
 import "./globals.css";
+import "../styles/kit.css";
 
 export const metadata: Metadata = {
-  title: "Firefly",
-  description: "A secure frontend for Firefly III.",
+  title: { default: "Firefly", template: "%s · Firefly" },
+  description: "Your money, from your own Firefly III.",
+  appleWebApp: { capable: true, title: "Firefly", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {
@@ -36,7 +37,6 @@ export default function RootLayout({
       </head>
       <body>
         <PrivacyProvider>{children}</PrivacyProvider>
-        <FieldHints />
       </body>
     </html>
   );

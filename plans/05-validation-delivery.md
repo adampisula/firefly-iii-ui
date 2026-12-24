@@ -12,6 +12,8 @@ Canonical task state below. QA preparation can start as child tasks after founda
 | QA-02 | Responsive, accessibility and visual acceptance | done | FND-10; all screen-owning CORE/AUTO/ANA/SYS tasks done | Kilo (deepseek agent) | 2026-11-11 21:33:00 UTC |
 | QA-02-a | User-reported appearance, rail, budget-button, piggy-currency and assistant UX fixes | in_review | QA-02 | Kilo (deepseek agent) | 2026-11-19 22:21:00 UTC |
 | QA-02-b | User-reported table, date-format, form-layout, tooltip, nav, select, status-pill and search-layout polish | in_review | QA-02-a | Kilo (deepseek agent) | 2026-11-19 23:02:00 UTC |
+| QA-02-c | Redesign for daily use, dev and test scripts, phone app design ([brief and handoff](06-daily-use-redesign.md)) | in_review | QA-02-b | Claude Code (Opus 5.6) | 2026-12-23 23:39:00 UTC |
+| QA-02-d | Phone app for Android and iPhone in `mobile/` ([brief and handoff](07-phone-app.md)) | in_review | QA-02-c | Claude Code (Opus 5.6) | 2026-12-24 14:35:00 UTC |
 | QA-03 | Financial precision, English formatting and temporal audit | done | all supported financial/preferences/report slices done | Kilo (deepseek agent) | 2026-11-11 21:33:00 UTC |
 | QA-04 | Security, isolation and destructive-operation audit | done | FND-05/08; SYS-04/05/07/08/09; all write surfaces done | Kilo (deepseek agent) | 2026-11-11 21:33:00 UTC |
 | QA-05 | Performance, resilience and deployment verification | done | FND-02; all runtime domains done; chosen hosting available | Kilo (deepseek agent) | 2026-11-11 21:33:00 UTC |

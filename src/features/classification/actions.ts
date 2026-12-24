@@ -1,216 +1,104 @@
 "use server";
-import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { ApiClientError } from "@/lib/api/client";
 
-export interface ClassActionState {
-  ok: boolean;
-  message: string;
-  errors: Record<string, string>;
-}
-const INITIAL: ClassActionState = { ok: false, message: "", errors: {} };
-function value(formData: FormData, key: string): string {
-  const entry = formData.get(key);
-  return typeof entry === "string" ? entry : "";
-}
-function failure(error: unknown): ClassActionState {
-  if (error instanceof ApiClientError)
-    return {
-      ok: false,
-      message: error.message,
-      errors: Object.fromEntries(
-        error.fieldPaths.map((path) => [path, "Firefly rejected this field."]),
-      ),
-    };
-  return {
-    ok: false,
-    message: "The classification change could not be completed.",
-    errors: {},
-  };
-}
-async function contextOrError(): Promise<
-  | {
-      context: Awaited<ReturnType<typeof getSessionApiContext>>;
-      error?: undefined;
-    }
-  | { context?: undefined; error: ClassActionState }
-> {
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return {
-      error: {
-        ok: false,
-        message: "Connect a Firefly account first.",
-        errors: {},
-      },
-    };
-  if (context.compatibility.status !== "verified")
-    return {
-      error: {
-        ok: false,
-        message:
-          "Financial writes are blocked until compatibility is verified.",
-        errors: {},
-      },
-    };
-  return { context };
-}
-export async function saveCategoryAction(
-  _previous: ClassActionState,
-  formData: FormData,
-): Promise<ClassActionState> {
-  const id = value(formData, "category_id");
-  const name = value(formData, "name").trim();
-  const notes = value(formData, "notes");
+import { newId, runAction } from "@/lib/form-action";
+import { FormProblem, recordId, value, type FormState } from "@/lib/forms";
+
+function named(form: FormData, key: string): string {
+  const name = value(form, key).trim();
   if (!name)
-    return { ok: false, message: "Enter a category name.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? INITIAL;
-  try {
-    const body = { name, ...(notes ? { notes } : {}) };
-    if (id) {
-      await context.client.request("categories.update", {
-        pathParameters: { category: id },
+    throw new FormProblem("Check the marked fields.", {
+      [key]: "Enter a name.",
+    });
+  return name;
+}
+
+export async function saveCategoryAction(
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    const body = { name: named(form, "name"), notes: value(form, "notes") };
+    if (form.get("id")) {
+      await client.request("categories.update", {
+        pathParameters: { category: recordId(form) },
         body,
       });
-      revalidatePath(`/categories/${id}`);
-      redirect(`/categories/${id}`);
+      return { message: "Category saved" };
     }
-    const response = await context.client.request<{ data?: { id?: string } }>(
-      "categories.store",
-      { body },
-    );
-    const newId = response.data?.data?.id;
-    revalidatePath("/categories");
-    redirect(newId ? `/categories/${newId}` : "/categories");
-  } catch (caught) {
-    if (caught instanceof Error && caught.message === "NEXT_REDIRECT")
-      throw caught;
-    return failure(caught);
-  }
+    const response = await client.request("categories.store", { body });
+    return {
+      message: `${body.name} added`,
+      href: `/categories/${newId(response.data)}`,
+    };
+  });
 }
+
 export async function deleteCategoryAction(
-  _previous: ClassActionState,
-  formData: FormData,
-): Promise<ClassActionState> {
-  const id = value(formData, "category_id");
-  if (!/^\d+$/.test(id))
-    return { ok: false, message: "Invalid category.", errors: {} };
-  if (value(formData, "confirm_delete") !== "yes")
-    return { ok: false, message: "Confirm the category deletion.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? INITIAL;
-  try {
-    await context.client.request("categories.delete", {
-      pathParameters: { category: id },
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    await client.request("categories.delete", {
+      pathParameters: { category: recordId(form) },
     });
-    revalidatePath("/categories");
-    redirect("/categories");
-  } catch (caught) {
-    if (caught instanceof Error && caught.message === "NEXT_REDIRECT")
-      throw caught;
-    return failure(caught);
-  }
+    return { message: "Category deleted", href: "/categories" };
+  });
 }
+
 export async function saveTagAction(
-  _previous: ClassActionState,
-  formData: FormData,
-): Promise<ClassActionState> {
-  const id = value(formData, "tag_id");
-  const original = value(formData, "original_tag");
-  const tag = value(formData, "tag").trim();
-  const description = value(formData, "description");
-  if (!tag) return { ok: false, message: "Enter a tag name.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? INITIAL;
-  try {
-    const body = { tag, ...(description ? { description } : {}) };
-    if (id) {
-      await context.client.request("tags.update", {
-        pathParameters: { tagOrId: original || id },
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    const tag = named(form, "tag");
+    const body = { tag, description: value(form, "description") };
+    const original = value(form, "original_tag");
+    if (original)
+      await client.request("tags.update", {
+        pathParameters: { tagOrId: original },
         body,
       });
-      revalidatePath("/tags");
-      redirect(`/tags/${encodeURIComponent(tag)}`);
-    }
-    const response = await context.client.request<{
-      data?: { attributes?: { tag?: string } };
-    }>("tags.store", { body });
-    const newTag = response.data?.data?.attributes?.tag ?? tag;
-    revalidatePath("/tags");
-    redirect(`/tags/${encodeURIComponent(newTag)}`);
-  } catch (caught) {
-    if (caught instanceof Error && caught.message === "NEXT_REDIRECT")
-      throw caught;
-    return failure(caught);
-  }
+    else await client.request("tags.store", { body });
+    return {
+      message: original ? "Tag saved" : `${tag} added`,
+      href: `/tags/${encodeURIComponent(tag)}`,
+    };
+  });
 }
+
 export async function deleteTagAction(
-  _previous: ClassActionState,
-  formData: FormData,
-): Promise<ClassActionState> {
-  const id = value(formData, "tag_id");
-  const tag = value(formData, "tag");
-  if (!id && !tag) return { ok: false, message: "Invalid tag.", errors: {} };
-  if (value(formData, "confirm_delete") !== "yes")
-    return { ok: false, message: "Confirm the tag deletion.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? INITIAL;
-  try {
-    await context.client.request("tags.delete", {
-      pathParameters: { tagOrId: tag || id },
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    await client.request("tags.delete", {
+      pathParameters: { tagOrId: named(form, "tag") },
     });
-    revalidatePath("/tags");
-    redirect("/tags");
-  } catch (caught) {
-    if (caught instanceof Error && caught.message === "NEXT_REDIRECT")
-      throw caught;
-    return failure(caught);
-  }
+    return { message: "Tag deleted", href: "/tags" };
+  });
 }
+
 export async function saveObjectGroupAction(
-  _previous: ClassActionState,
-  formData: FormData,
-): Promise<ClassActionState> {
-  const id = value(formData, "group_id");
-  const title = value(formData, "title").trim();
-  const order = value(formData, "order").trim();
-  if (!/^\d+$/.test(id) || !title)
-    return { ok: false, message: "Enter a group title.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? INITIAL;
-  try {
-    await context.client.request("object-groups.update", {
-      pathParameters: { objectGroup: id },
-      body: { title, ...(order ? { order: Number(order) } : {}) },
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    await client.request("object-groups.update", {
+      pathParameters: { objectGroup: recordId(form) },
+      body: { title: named(form, "title") },
     });
-    revalidatePath(`/object-groups/${id}`);
-    return { ok: true, message: "Object group saved.", errors: {} };
-  } catch (caught) {
-    return failure(caught);
-  }
+    return { message: "Group renamed" };
+  });
 }
+
 export async function deleteObjectGroupAction(
-  _previous: ClassActionState,
-  formData: FormData,
-): Promise<ClassActionState> {
-  const id = value(formData, "group_id");
-  if (!/^\d+$/.test(id))
-    return { ok: false, message: "Invalid object group.", errors: {} };
-  if (value(formData, "confirm_delete") !== "yes")
-    return { ok: false, message: "Confirm the group deletion.", errors: {} };
-  const { context, error } = await contextOrError();
-  if (!context) return error ?? INITIAL;
-  try {
-    await context.client.request("object-groups.delete", {
-      pathParameters: { objectGroup: id },
+  _previous: FormState,
+  form: FormData,
+): Promise<FormState> {
+  return runAction(async (client) => {
+    await client.request("object-groups.delete", {
+      pathParameters: { objectGroup: recordId(form) },
     });
-    revalidatePath("/object-groups");
-    redirect("/object-groups");
-  } catch (caught) {
-    if (caught instanceof Error && caught.message === "NEXT_REDIRECT")
-      throw caught;
-    return failure(caught);
-  }
+    return { message: "Group deleted", href: "/object-groups" };
+  });
 }

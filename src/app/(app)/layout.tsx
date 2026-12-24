@@ -1,30 +1,21 @@
 import type { ReactNode } from "react";
+import { redirect } from "next/navigation";
 import { AppShell } from "@/components/shell/app-shell";
+import { assistantEnabled } from "@/lib/assistant/config";
 import { getCurrentAuth } from "@/lib/auth/service";
-import { getServerEnvironment } from "@/lib/server-env";
 
 export const dynamic = "force-dynamic";
-
-function backendPublicUrlOrNull(): string | null {
-  try {
-    return getServerEnvironment()
-      .backendPublicUrl.toString()
-      .replace(/\/$/, "");
-  } catch {
-    return null;
-  }
-}
 
 export default async function ApplicationLayout({
   children,
 }: Readonly<{ children: ReactNode }>) {
-  const auth = await getCurrentAuth();
-  const user = auth.session
-    ? { email: auth.session.user.email, role: auth.session.user.role }
-    : null;
-
+  const { session } = await getCurrentAuth();
+  if (!session) redirect("/connect");
   return (
-    <AppShell user={user} backendPublicUrl={backendPublicUrlOrNull()}>
+    <AppShell
+      user={{ email: session.user.email, role: session.user.role }}
+      assistant={assistantEnabled()}
+    >
       {children}
     </AppShell>
   );

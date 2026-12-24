@@ -24,6 +24,12 @@ export interface BillRecord {
   objectGroupId: string | null;
   objectGroupTitle: string | null;
   payDates: readonly string[];
+  paidDates: readonly {
+    date: string;
+    groupId: string;
+    amount: string;
+    currencyCode: string;
+  }[];
   nextExpectedMatch: string | null;
   nextExpectedMatchDiff: string | null;
 }
@@ -47,8 +53,8 @@ export interface BillRelated {
 }
 
 export const REPEAT_FREQUENCIES = [
-  "weekly",
   "monthly",
+  "weekly",
   "quarterly",
   "half-year",
   "yearly",
@@ -104,6 +110,22 @@ export function mapBills(payload: unknown): BillRecord[] {
           ? attributes.pay_dates.filter(
               (date): date is string => typeof date === "string",
             )
+          : [],
+        paidDates: Array.isArray(attributes.paid_dates)
+          ? attributes.paid_dates.flatMap((entry) => {
+              const paid = asRecord(entry);
+              const date = text(paid.date);
+              return date
+                ? [
+                    {
+                      date,
+                      groupId: text(paid.transaction_group_id),
+                      amount: text(paid.amount),
+                      currencyCode: text(paid.currency_code),
+                    },
+                  ]
+                : [];
+            })
           : [],
         nextExpectedMatch: nullableText(attributes.next_expected_match),
         nextExpectedMatchDiff: nullableText(
@@ -174,29 +196,28 @@ export function validateBillDraft(draft: BillDraft): {
   errors: Record<string, string>;
 } {
   const errors: Record<string, string> = {};
-  if (!draft.name.trim()) errors.name = "Enter a subscription name.";
+  if (!draft.name.trim()) errors.name = "Give the subscription a name.";
   else if (draft.name.trim().length > 255)
     errors.name = "Use 255 characters or fewer.";
   if (!/^\d+(?:\.\d+)?$/.test(draft.amountMin) || Number(draft.amountMin) <= 0)
-    errors.amountMin = "Enter a positive minimum amount.";
+    errors.amountMin = "Enter an amount above zero.";
   if (!/^\d+(?:\.\d+)?$/.test(draft.amountMax) || Number(draft.amountMax) <= 0)
-    errors.amountMax = "Enter a positive maximum amount.";
+    errors.amountMax = "Enter an amount above zero.";
   if (
     !errors.amountMin &&
     !errors.amountMax &&
     Number(draft.amountMin) > Number(draft.amountMax)
   )
-    errors.amountMax = "Maximum amount must not be below the minimum.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date))
-    errors.date = "Enter a valid first date.";
+    errors.amountMax = "This must not be lower than the first amount.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) errors.date = "Enter a date.";
   if (
     !REPEAT_FREQUENCIES.includes(
       draft.repeatFreq as (typeof REPEAT_FREQUENCIES)[number],
     )
   )
-    errors.repeatFreq = "Choose a supported frequency.";
+    errors.repeatFreq = "Choose how often.";
   if (draft.skip && !/^\d+$/.test(draft.skip))
-    errors.skip = "Skip must be a whole number.";
+    errors.skip = "Enter a whole number.";
   if (draft.endDate && !/^\d{4}-\d{2}-\d{2}$/.test(draft.endDate))
     errors.endDate = "Enter a valid end date.";
   if (draft.extensionDate && !/^\d{4}-\d{2}-\d{2}$/.test(draft.extensionDate))
@@ -205,7 +226,10 @@ export function validateBillDraft(draft: BillDraft): {
   return { ok: Object.keys(errors).length === 0, errors };
 }
 
-export function billPayload(draft: BillDraft): Record<string, unknown> {
+export function billPayload(
+  draft: BillDraft,
+  editing = false,
+): Record<string, unknown> {
   return {
     name: draft.name.trim(),
     amount_min: draft.amountMin,
@@ -217,8 +241,8 @@ export function billPayload(draft: BillDraft): Record<string, unknown> {
     active: draft.active,
     ...(draft.endDate ? { end_date: draft.endDate } : {}),
     ...(draft.extensionDate ? { extension_date: draft.extensionDate } : {}),
-    ...(draft.notes ? { notes: draft.notes } : {}),
-    ...(draft.objectGroupTitle
+    ...(draft.notes || editing ? { notes: draft.notes } : {}),
+    ...(draft.objectGroupTitle || editing
       ? { object_group_title: draft.objectGroupTitle }
       : {}),
   };
@@ -227,10 +251,12 @@ export function billPayload(draft: BillDraft): Record<string, unknown> {
 export async function listBills(
   client: ApiClient,
   alias = false,
+  range?: { start: string; end: string },
 ): Promise<BillRecord[]> {
+  // Firefly only reports pay and paid dates when it is given a date range.
   const response = await client.request(
     alias ? "subscriptions.index" : "bills.index",
-    { query: { limit: 100 } },
+    { query: { limit: 100, ...range } },
   );
   return mapBills(response.data);
 }
@@ -252,20 +278,17 @@ export async function getBill(
 export async function getBillRelated(
   client: ApiClient,
   id: string,
-  alias = false,
+  page = 1,
 ): Promise<BillRelated> {
-  const prefix = alias ? "subscriptions" : "bills";
+  const pathParameters = { bill: id };
   const [transactions, rules, attachments] = await Promise.all([
-    client.request(`${prefix}.transactions` as "bills.transactions", {
-      pathParameters: { bill: id },
-      query: { limit: 25 },
+    client.request("bills.transactions", {
+      pathParameters,
+      query: { limit: 25, page },
     }),
-    client.request(`${prefix}.rules` as "bills.rules", {
-      pathParameters: { bill: id },
-      query: { limit: 100 },
-    }),
-    client.request(`${prefix}.attachments` as "bills.attachments", {
-      pathParameters: { bill: id },
+    client.request("bills.rules", { pathParameters, query: { limit: 100 } }),
+    client.request("bills.attachments", {
+      pathParameters,
       query: { limit: 100 },
     }),
   ]);
@@ -276,6 +299,36 @@ export async function getBillRelated(
   };
 }
 
-export function billGroupLabel(bill: BillRecord): string {
-  return bill.objectGroupTitle ?? "Ungrouped";
+const PER_YEAR: Readonly<Record<string, number>> = {
+  weekly: 52,
+  monthly: 12,
+  quarterly: 4,
+  "half-year": 2,
+  yearly: 1,
+};
+
+/** Rough yearly cost, for comparing subscriptions. */
+export function yearlyCost(
+  bill: Pick<BillRecord, "amountAvg" | "repeatFreq" | "skip">,
+): number {
+  return (
+    (Number(bill.amountAvg) * (PER_YEAR[bill.repeatFreq] ?? 0)) /
+    (bill.skip + 1)
+  );
+}
+
+const UNITS: Readonly<Record<string, string>> = {
+  weekly: "week",
+  monthly: "month",
+  quarterly: "quarter",
+  "half-year": "half year",
+  yearly: "year",
+};
+
+/** "Every month", "Every 2 weeks". */
+export function frequencyLabel(
+  bill: Pick<BillRecord, "repeatFreq" | "skip">,
+): string {
+  const unit = UNITS[bill.repeatFreq] ?? bill.repeatFreq;
+  return bill.skip > 0 ? `Every ${bill.skip + 1} ${unit}s` : `Every ${unit}`;
 }

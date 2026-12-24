@@ -22,8 +22,6 @@ export interface AccountRecord {
   notes: string | null;
   liabilityType: string | null;
   liabilityDirection: string | null;
-  liabilityAmount: string | null;
-  liabilityStartDate: string | null;
   interest: string | null;
   interestPeriod: string | null;
   creditCardType: string | null;
@@ -39,39 +37,34 @@ export interface AccountList {
 }
 
 export const ACCOUNT_TYPES = [
-  { value: "asset", label: "Asset" },
-  { value: "expense", label: "Expense" },
-  { value: "revenue", label: "Revenue" },
-  { value: "liability", label: "Liability" },
+  { value: "asset", label: "Account" },
+  { value: "expense", label: "Payee" },
+  { value: "revenue", label: "Payer" },
+  { value: "liability", label: "Loan or debt" },
 ] as const;
 
 export const ASSET_ROLES = [
-  { value: "defaultAsset", label: "Default asset (bank)" },
-  { value: "sharedAsset", label: "Shared asset" },
-  { value: "savingAsset", label: "Savings asset" },
-  { value: "ccAsset", label: "Credit card asset" },
-  { value: "cashWalletAsset", label: "Cash wallet" },
+  { value: "defaultAsset", label: "Checking account" },
+  { value: "savingAsset", label: "Savings account" },
+  { value: "sharedAsset", label: "Shared account" },
+  { value: "ccAsset", label: "Credit card" },
+  { value: "cashWalletAsset", label: "Cash" },
 ] as const;
 
 export const LIABILITY_TYPES = [
   { value: "loan", label: "Loan" },
-  { value: "debt", label: "Debt" },
   { value: "mortgage", label: "Mortgage" },
+  { value: "debt", label: "Other debt" },
 ] as const;
 
+/** Firefly's words: "debit" is money the user owes. */
 export const LIABILITY_DIRECTIONS = [
-  { value: "credit", label: "I owe (credit)" },
-  { value: "debit", label: "Owed to me (debit)" },
+  { value: "debit", label: "I owe this" },
+  { value: "credit", label: "It is owed to me" },
 ] as const;
 
-export const INTEREST_PERIODS = [
-  "daily",
-  "weekly",
-  "monthly",
-  "quarterly",
-  "half-year",
-  "yearly",
-] as const;
+/** The API accepts only these three. */
+export const INTEREST_PERIODS = ["yearly", "monthly", "daily"] as const;
 
 export interface AccountDraft {
   name: string;
@@ -91,8 +84,6 @@ export interface AccountDraft {
   monthlyPaymentDate: string;
   liabilityType: string;
   liabilityDirection: string;
-  liabilityAmount: string;
-  liabilityStartDate: string;
   interest: string;
   interestPeriod: string;
 }
@@ -127,7 +118,9 @@ export function mapAccountResource(resource: unknown): AccountRecord | null {
   const id = text(root.id);
   const attributes = asRecord(root.attributes);
   const name = text(attributes.name);
-  const type = text(attributes.type);
+  // Firefly accepts "liability" but reads it back as "liabilities".
+  const rawType = text(attributes.type);
+  const type = rawType === "liabilities" ? "liability" : rawType;
   if (!id || !name || !type) return null;
   return {
     id,
@@ -149,8 +142,6 @@ export function mapAccountResource(resource: unknown): AccountRecord | null {
     notes: nullableText(attributes.notes),
     liabilityType: nullableText(attributes.liability_type),
     liabilityDirection: nullableText(attributes.liability_direction),
-    liabilityAmount: nullableText(attributes.liability_amount),
-    liabilityStartDate: nullableText(attributes.liability_start_date),
     interest: nullableText(attributes.interest),
     interestPeriod: nullableText(attributes.interest_period),
     creditCardType: nullableText(attributes.credit_card_type),
@@ -206,26 +197,25 @@ export function validateAccountDraft(draft: AccountDraft): {
   if (!name) errors.name = "Enter an account name.";
   else if (name.length > 1024) errors.name = "Use 1024 characters or fewer.";
   if (!TYPE_SET.has(draft.type))
-    errors.type = "Choose a supported account type.";
+    errors.type = "Choose what kind of account this is.";
   if (draft.type === "asset") {
     if (!ROLE_SET.has(draft.accountRole))
-      errors.accountRole = "Choose a supported asset role.";
+      errors.accountRole = "Choose what kind of account this is.";
     if (draft.accountRole === "ccAsset") {
       if (draft.creditCardType !== "monthlyFull")
-        errors.creditCardType = "Choose a supported credit-card payment type.";
+        errors.creditCardType = "Choose how the card is paid off.";
       if (!isDate(draft.monthlyPaymentDate))
-        errors.monthlyPaymentDate =
-          "Credit-card accounts require a monthly payment date.";
+        errors.monthlyPaymentDate = "Enter when the card is paid each month.";
     }
   }
   if (draft.type === "liability") {
     if (!LIABILITY_SET.has(draft.liabilityType))
-      errors.liabilityType = "Choose loan, debt or mortgage.";
+      errors.liabilityType = "Choose what kind of debt this is.";
     if (
       draft.liabilityDirection !== "credit" &&
       draft.liabilityDirection !== "debit"
     )
-      errors.liabilityDirection = "Choose the liability direction.";
+      errors.liabilityDirection = "Choose who owes whom.";
     const interest = Number(draft.interest);
     if (
       draft.interest === "" ||
@@ -235,31 +225,26 @@ export function validateAccountDraft(draft: AccountDraft): {
     )
       errors.interest = "Enter an interest rate from 0 to 100.";
     if (!INTEREST_SET.has(draft.interestPeriod))
-      errors.interestPeriod = "Choose a supported interest period.";
-    if ((draft.liabilityAmount === "") !== (draft.liabilityStartDate === "")) {
-      errors.liabilityAmount =
-        "Liability amount and start date must be provided together.";
-    }
-    if (draft.liabilityAmount && !isAmount(draft.liabilityAmount))
-      errors.liabilityAmount = "Enter a decimal liability amount.";
-    if (draft.liabilityStartDate && !isDate(draft.liabilityStartDate))
-      errors.liabilityStartDate = "Enter a valid liability start date.";
+      errors.interestPeriod = "Choose how often interest is added.";
   }
   if (draft.openingBalance && !isAmount(draft.openingBalance))
-    errors.openingBalance = "Enter a decimal opening balance.";
+    errors.openingBalance = "Enter an amount, such as 250.00.";
   if ((draft.openingBalance === "") !== (draft.openingBalanceDate === "")) {
-    errors.openingBalance =
-      "Opening balance and opening balance date must be provided together.";
+    errors[draft.openingBalance ? "openingBalanceDate" : "openingBalance"] =
+      "Enter both the starting balance and its date.";
   }
   if (draft.openingBalanceDate && !isDate(draft.openingBalanceDate))
     errors.openingBalanceDate = "Enter a valid opening balance date.";
   if (draft.virtualBalance && !isAmount(draft.virtualBalance))
-    errors.virtualBalance = "Enter a decimal virtual balance.";
+    errors.virtualBalance = "Enter an amount, such as 250.00.";
   if (draft.notes.length > 32768) errors.notes = "Notes are too long.";
   return { ok: Object.keys(errors).length === 0, errors };
 }
 
-export function accountPayload(draft: AccountDraft): Record<string, unknown> {
+export function accountPayload(
+  draft: AccountDraft,
+  editing = false,
+): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     name: draft.name.trim(),
     type: draft.type,
@@ -267,34 +252,34 @@ export function accountPayload(draft: AccountDraft): Record<string, unknown> {
     include_net_worth: draft.includeNetWorth,
     currency_code: draft.currencyCode,
   };
-  const optional: Array<[string, string]> = [
-    ["opening_balance", draft.openingBalance],
-    ["opening_balance_date", draft.openingBalanceDate],
-    ["virtual_balance", draft.virtualBalance],
-    ["iban", draft.iban.trim()],
-    ["bic", draft.bic.trim()],
-    ["account_number", draft.accountNumber.trim()],
-    ["notes", draft.notes],
+  const own = draft.type === "asset";
+  const owed = draft.type === "liability";
+  // While editing, an emptied field is sent so that Firefly clears it.
+  const optional: [string, string, boolean][] = [
+    ["opening_balance", draft.openingBalance, own],
+    ["opening_balance_date", draft.openingBalanceDate, own],
+    ["virtual_balance", draft.virtualBalance, own],
+    ["iban", draft.iban.trim(), true],
+    ["bic", draft.bic.trim(), true],
+    ["account_number", draft.accountNumber.trim(), true],
+    ["notes", draft.notes, true],
   ];
-  for (const [key, value] of optional) {
-    if (value !== "") payload[key] = value;
+  for (const [key, value, clearable] of optional) {
+    if (value !== "" || (editing && clearable)) payload[key] = value;
   }
-  if (draft.type === "asset") {
+  if (own) {
     payload.account_role = draft.accountRole;
     if (draft.accountRole === "ccAsset") {
       payload.credit_card_type = draft.creditCardType;
       payload.monthly_payment_date = draft.monthlyPaymentDate;
     }
   }
-  if (draft.type === "liability") {
+  if (owed) {
+    // The opening balance is the debt; Firefly derives the sign itself.
     payload.liability_type = draft.liabilityType;
     payload.liability_direction = draft.liabilityDirection;
     payload.interest = draft.interest;
     payload.interest_period = draft.interestPeriod;
-    if (draft.liabilityAmount) {
-      payload.liability_amount = draft.liabilityAmount;
-      payload.liability_start_date = draft.liabilityStartDate;
-    }
   }
   return payload;
 }
@@ -312,7 +297,9 @@ export async function listAccounts(
     query: {
       limit: options.limit ?? 50,
       page: options.page ?? 1,
-      ...(options.type && options.type !== "all" ? { type: options.type } : {}),
+      ...(options.type && options.type !== "all"
+        ? { type: options.type === "liability" ? "liabilities" : options.type }
+        : {}),
       ...(options.active === undefined ? {} : { active: options.active }),
     },
   });
@@ -322,16 +309,28 @@ export async function listAccounts(
 export async function getAccount(
   client: ApiClient,
   id: string,
+  /** The balance on this day instead of now. */
+  date?: string,
 ): Promise<AccountRecord | null> {
   const response = await client.request("accounts.show", {
     pathParameters: { account: id },
+    ...(date ? { query: { date } } : {}),
   });
   return mapSingleAccount(response.data);
 }
 
-export function accountTypeLabel(type: string, role: string | null): string {
-  const base = ACCOUNT_TYPES.find((item) => item.value === type)?.label ?? type;
-  if (type !== "asset" || !role) return base;
-  const roleLabel = ASSET_ROLES.find((item) => item.value === role)?.label;
-  return roleLabel ? `${base} / ${roleLabel}` : base;
+/** "Savings account", "Mortgage", "Payee". */
+export function accountTypeLabel(
+  account: Pick<AccountRecord, "type" | "role" | "liabilityType">,
+): string {
+  const detail =
+    account.type === "asset"
+      ? ASSET_ROLES.find((item) => item.value === account.role)
+      : account.type === "liability"
+        ? LIABILITY_TYPES.find((item) => item.value === account.liabilityType)
+        : undefined;
+  return (
+    (detail ?? ACCOUNT_TYPES.find((item) => item.value === account.type))
+      ?.label ?? account.type
+  );
 }

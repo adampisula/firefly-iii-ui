@@ -6,7 +6,6 @@ import {
   mapPiggyEvents,
   mapSingleGroup,
   mapTransactionList,
-  transactionTypeLabel,
 } from "../src/features/transactions/service.ts";
 
 const groupResource = {
@@ -172,9 +171,4 @@ test("attachments, piggy events and journal links map defensively", () => {
       },
     ],
   );
-});
-
-test("transaction type labels remain English", () => {
-  assert.equal(transactionTypeLabel("withdrawal"), "Withdrawals");
-  assert.equal(transactionTypeLabel("unknown"), "unknown");
 });

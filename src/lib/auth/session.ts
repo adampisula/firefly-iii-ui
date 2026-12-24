@@ -6,7 +6,12 @@ import {
 } from "node:crypto";
 
 export const SESSION_COOKIE_NAME = "ff_session";
-export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 days
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 7 idle days
+const SESSION_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
+
+export function canRenewSession(createdAt: number, now: number): boolean {
+  return Number.isFinite(createdAt) && now - createdAt < SESSION_LIFETIME_MS;
+}
 
 export interface UserSessionData {
   identity: string; // unique session identity id

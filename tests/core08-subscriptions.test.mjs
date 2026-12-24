@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  billGroupLabel,
   billPayload,
   mapBillAttachments,
   mapBillRules,
@@ -52,7 +51,7 @@ test("bill mapping keeps ranges, timeline and grouping", () => {
   });
   assert.equal(bills[0].amountAvg, "7.00");
   assert.equal(bills[0].payDates.length, 2);
-  assert.equal(billGroupLabel(bills[0]), "Media");
+  assert.equal(bills[0].objectGroupTitle, "Media");
 });
 
 test("bill validation enforces range and repeat frequency", () => {

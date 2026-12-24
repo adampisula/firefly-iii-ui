@@ -1,150 +1,135 @@
-import Link from "next/link";
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getSessionApiContext } from "@/lib/auth/api-context";
+import { Empty, PageHead } from "@/components/kit/page";
+import { pageNumber, Pages } from "@/components/kit/pages";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { MoneyDisplay } from "@/components/kit/money";
+import { recurrenceChoices } from "@/features/recurrences/choices";
 import {
-  getRecurrence,
-  recurrenceTransactions,
-} from "@/features/recurrences/service";
-import {
+  CreateNow,
   DeleteRecurrence,
   RecurrenceForm,
-  TriggerRecurrenceForm,
-} from "@/features/recurrences/recurrence-forms";
-import { ErrorState } from "@/components/shell/states";
-import { MoneyDisplay } from "@/components/ui/primitives";
+} from "@/features/recurrences/recurrence-form";
+import {
+  getRecurrence,
+  recurrenceParties,
+  recurrenceTransactions,
+  repeatLabel,
+} from "@/features/recurrences/service";
+import { FeedList } from "@/features/transactions/feed-list";
+import { toFeed } from "@/features/transactions/query";
+import { openPage, type SearchParams } from "@/lib/page-context";
+import { addDays, friendlyDay, longDay } from "@/lib/period";
 
-import { formatDisplayDate } from "@/lib/finance/dates";
-export const dynamic = "force-dynamic";
-function mapAccounts(
-  payload: unknown,
-): { id: string; name: string; type: string }[] {
-  if (typeof payload !== "object" || payload === null) return [];
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return [];
-  return data.flatMap((value) => {
-    if (typeof value !== "object" || value === null) return [];
-    const resource = value as { id?: unknown; attributes?: unknown };
-    const a = (resource.attributes ?? {}) as Record<string, unknown>;
-    const id = typeof resource.id === "string" ? resource.id : "";
-    const name = typeof a.name === "string" ? a.name : "";
-    const type = typeof a.type === "string" ? a.type : "";
-    return id && name ? [{ id, name, type }] : [];
-  });
-}
-function mapCurrencies(payload: unknown): { code: string; name: string }[] {
-  if (typeof payload !== "object" || payload === null) return [];
-  const data = (payload as { data?: unknown }).data;
-  if (!Array.isArray(data)) return [];
-  return data.flatMap((value) => {
-    if (typeof value !== "object" || value === null) return [];
-    const a = (value as { attributes?: unknown }).attributes;
-    if (typeof a !== "object" || a === null) return [];
-    const r = a as Record<string, unknown>;
-    const code = typeof r.code === "string" ? r.code : "";
-    const name = typeof r.name === "string" ? r.name : "";
-    return code && name ? [{ code, name }] : [];
-  });
-}
-export default async function RecurrenceDetailPage({
+export const metadata: Metadata = { title: "Recurring transaction" };
+
+export default async function RecurrencePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: SearchParams;
 }) {
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <ErrorState level={1} title="Connect to view this recurrence">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  let recurrence;
-  let transactions;
-  let accounts: { id: string; name: string; type: string }[] = [];
-  let currencies: { code: string; name: string }[] = [];
-  try {
-    const [r, t, a, c] = await Promise.all([
-      getRecurrence(context.client, id),
-      recurrenceTransactions(context.client, id),
-      context.client.request("accounts.index", { query: { limit: 100 } }),
-      context.client.request("currencies.index", { query: { limit: 100 } }),
-    ]);
-    recurrence = r;
-    transactions = t;
-    accounts = mapAccounts(a.data);
-    currencies = mapCurrencies(c.data);
-  } catch {
-    return (
-      <ErrorState level={1} title="Recurrence could not be loaded">
-        <Link className="text-link" href="/recurrences">
-          Return to recurrences
-        </Link>
-      </ErrorState>
-    );
-  }
+  const { client, today } = await openPage();
+  const query = await searchParams;
+  const [recurrence, choices, list] = await Promise.all([
+    getRecurrence(client, id),
+    recurrenceChoices(client),
+    recurrenceTransactions(client, id, pageNumber(query.page)),
+  ]);
   if (!recurrence) notFound();
+  const feed = toFeed(list);
+  const line = recurrence.transactions[0];
+  const upcoming = recurrence.active
+    ? recurrence.upcoming.filter((date) => date >= today).slice(0, 5)
+    : [];
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">Recurrence {recurrence.id}</p>
-        <h1>{recurrence.title}</h1>
-        <p>
-          {recurrence.type} · first {formatDisplayDate(recurrence.firstDate)} ·
-          latest{" "}
-          {recurrence.latestDate
-            ? formatDisplayDate(recurrence.latestDate)
-            : "never"}{" "}
-          · {recurrence.active ? "active" : "inactive"}
-        </p>
-        <div className="button-row">
-          <DeleteRecurrence id={recurrence.id} title={recurrence.title} />
-          <Link className="text-link" href="/recurrences">
-            Back to recurrences
-          </Link>
-        </div>
+    <div className="k-page">
+      <PageHead
+        title={recurrence.title}
+        lede={recurrence.active ? undefined : "Turned off"}
+        back={{ href: "/recurrences", label: "Recurring transactions" }}
+      >
+        {upcoming[0] ? (
+          <CreateNow id={id} date={upcoming[0]} label={longDay(upcoming[0])} />
+        ) : null}
+        <SheetButton
+          label="Edit"
+          title="Edit recurring transaction"
+          icon="edit"
+        >
+          <RecurrenceForm
+            recurrence={recurrence}
+            choices={choices}
+            tomorrow={addDays(today, 1)}
+          />
+        </SheetButton>
+        <DeleteRecurrence id={id} title={recurrence.title} />
+      </PageHead>
+      <section className="k-card">
+        {line ? (
+          <div className="k-figure">
+            <span>
+              {repeatLabel(recurrence)}, {recurrenceParties(recurrence)}
+            </span>
+            <strong className="k-hero k-num">
+              <MoneyDisplay
+                amount={line.amount}
+                currency={line.currencyCode}
+                decimalPlaces={line.decimalPlaces}
+              />
+            </strong>
+          </div>
+        ) : null}
+        <dl className="k-facts k-facts--after">
+          {upcoming.length > 0 ? (
+            <div>
+              <dt>Next dates</dt>
+              <dd>
+                {upcoming.map((date) => friendlyDay(date, today)).join(", ")}
+              </dd>
+            </div>
+          ) : null}
+          {recurrence.repeatUntil ? (
+            <div>
+              <dt>Stops after</dt>
+              <dd>{longDay(recurrence.repeatUntil)}</dd>
+            </div>
+          ) : null}
+          {line?.categoryName ? (
+            <div>
+              <dt>Category</dt>
+              <dd>{line.categoryName}</dd>
+            </div>
+          ) : null}
+          {recurrence.notes ? (
+            <div>
+              <dt>Notes</dt>
+              <dd>{recurrence.notes}</dd>
+            </div>
+          ) : null}
+        </dl>
       </section>
-      <section className="panel">
-        <h2>Generated transactions</h2>
-        {transactions.groups.length === 0 ? (
-          <p className="muted-note">No generated transactions reported.</p>
+      <section className="k-card k-card--feed">
+        <div className="k-card__head k-card__head--pad">
+          <h2>Created so far</h2>
+        </div>
+        {feed.items.length > 0 ? (
+          <FeedList items={feed.items} today={today} />
         ) : (
-          <ul className="journal-list">
-            {transactions.groups.map((group) => (
-              <li key={group.id}>
-                <Link className="text-link" href={`/transactions/${group.id}`}>
-                  {group.title}
-                </Link>
-                {group.journals.map((journal) => (
-                  <span key={journal.journalId} className="muted-note">
-                    {" "}
-                    ·{" "}
-                    <MoneyDisplay
-                      amount={journal.amount}
-                      currency={journal.currencyCode}
-                      decimalPlaces={journal.decimalPlaces}
-                    />
-                  </span>
-                ))}
-              </li>
-            ))}
-          </ul>
+          <Empty icon="repeat" title="Nothing yet">
+            The first one appears once its day has come.
+          </Empty>
         )}
       </section>
-      <section className="panel">
-        <h2>Trigger recurrence</h2>
-        <TriggerRecurrenceForm id={recurrence.id} />
-      </section>
-      <section className="panel">
-        <h2>Edit recurrence</h2>
-        <RecurrenceForm
-          recurrence={recurrence}
-          accounts={accounts}
-          currencies={currencies}
-        />
-      </section>
+      <Pages
+        path={`/recurrences/${id}`}
+        params={query}
+        page={feed.page}
+        pages={feed.pages}
+      />
     </div>
   );
 }

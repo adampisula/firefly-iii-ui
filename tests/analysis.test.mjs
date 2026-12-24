@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  INSIGHT_OPTIONS,
   mapChart,
   mapInsights,
   mapSummary,
-  rangeFromKey,
 } from "../src/features/analysis/service.ts";
 
 test("summary and chart mapping preserve currency precision", () => {
@@ -41,14 +39,4 @@ test("summary and chart mapping preserve currency precision", () => {
     ],
   });
   assert.equal(insights[0].value, "2.00");
-});
-
-test("all 26 insights are declared and ranges are deterministic", () => {
-  assert.equal(INSIGHT_OPTIONS.length, 26);
-  assert.equal(new Set(INSIGHT_OPTIONS.map((option) => option.value)).size, 26);
-  for (const key of ["this-month", "last-30-days", "year-to-date", "all"]) {
-    const range = rangeFromKey(key);
-    assert.match(range.start, /^\d{4}-\d{2}-\d{2}$/);
-    assert.match(range.end, /^\d{4}-\d{2}-\d{2}$/);
-  }
 });

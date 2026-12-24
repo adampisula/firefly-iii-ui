@@ -1,12 +1,14 @@
-export type NavStatus = "available" | "planned";
-
 export interface NavLink {
   id: string;
   label: string;
   href: `/${string}`;
+  icon: string;
+  /** Shown on the settings page and in the command palette. */
   description: string;
-  task: string;
-  status: NavStatus;
+  /** Extra words the command palette matches. */
+  keywords?: string;
+  /** The page reads `?period=`, so moving there keeps the chosen month. */
+  period?: true;
 }
 
 export interface NavGroup {
@@ -15,173 +17,185 @@ export interface NavGroup {
   links: readonly NavLink[];
 }
 
-export const NAV_GROUPS: readonly NavGroup[] = [
+/** The daily pages: always visible in the sidebar. */
+export const MAIN_NAV: readonly NavLink[] = [
   {
     id: "overview",
     label: "Overview",
-    links: [
-      {
-        id: "overview",
-        label: "Overview",
-        href: "/",
-        description:
-          "Balances, cash flow and recent activity backed by the Firefly API.",
-        task: "ANA-01",
-        status: "available",
-      },
-    ],
+    href: "/",
+    icon: "home",
+    description: "Net worth, this month and what needs attention",
+    keywords: "home dashboard",
+    period: true,
   },
+  {
+    id: "transactions",
+    label: "Transactions",
+    href: "/transactions",
+    icon: "swap",
+    description: "Everything that came in and went out",
+    keywords: "expenses income payments search",
+    period: true,
+  },
+  {
+    id: "accounts",
+    label: "Accounts",
+    href: "/accounts",
+    icon: "wallet",
+    description: "Balances of your accounts, cards and loans",
+    keywords: "bank balance net worth loans",
+  },
+  {
+    id: "budgets",
+    label: "Budgets",
+    href: "/budgets",
+    icon: "pie",
+    description: "Monthly limits and what is left of them",
+    keywords: "limits spending plan",
+    period: true,
+  },
+  {
+    id: "subscriptions",
+    label: "Subscriptions",
+    href: "/subscriptions",
+    icon: "calendar",
+    description: "Bills, when they are due and whether they are paid",
+    keywords: "bills rent due",
+    period: true,
+  },
+  {
+    id: "piggy-banks",
+    label: "Savings goals",
+    href: "/piggy-banks",
+    icon: "target",
+    description: "Money you are setting aside",
+    keywords: "piggy bank save",
+  },
+  {
+    id: "insights",
+    label: "Insights",
+    href: "/insights",
+    icon: "chart",
+    description: "Where your money goes, compared over time",
+    keywords: "reports analysis trends categories",
+    period: true,
+  },
+];
+
+export const ORGANISE_NAV: readonly NavLink[] = [
+  {
+    id: "categories",
+    label: "Categories",
+    href: "/categories",
+    icon: "tag",
+    description: "Kinds of spending and income",
+    period: true,
+  },
+  {
+    id: "tags",
+    label: "Tags",
+    href: "/tags",
+    icon: "ticket",
+    description: "Free-form labels across categories",
+  },
+  {
+    id: "rules",
+    label: "Rules",
+    href: "/rules",
+    icon: "bolt",
+    description: "Sort new transactions automatically",
+    keywords: "automation",
+  },
+  {
+    id: "recurrences",
+    label: "Recurring",
+    href: "/recurrences",
+    icon: "repeat",
+    description: "Transactions created on a schedule",
+    keywords: "scheduled repeat",
+  },
+];
+
+export const ASSISTANT_LINK: NavLink = {
+  id: "assistant",
+  label: "Assistant",
+  href: "/assistant",
+  icon: "sparkle",
+  description: "Ask questions about your money",
+  keywords: "ai chat",
+};
+
+/** Everything set up once and rarely visited. Reached through Settings. */
+export const SETTINGS_NAV: readonly NavGroup[] = [
   {
     id: "money",
     label: "Money",
     links: [
       {
-        id: "accounts",
-        label: "Accounts",
-        href: "/accounts",
-        description:
-          "Asset, expense, revenue and liability accounts with balances.",
-        task: "CORE-02",
-        status: "available",
+        id: "currencies",
+        label: "Currencies",
+        href: "/currencies",
+        icon: "coins",
+        description: "Turn currencies on and choose your main one",
       },
       {
-        id: "transactions",
-        label: "Transactions",
-        href: "/transactions",
-        description:
-          "Withdrawals, deposits, transfers, splits and reconciliation.",
-        task: "CORE-03",
-        status: "available",
+        id: "exchange-rates",
+        label: "Exchange rates",
+        href: "/exchange-rates",
+        icon: "percent",
+        description: "Rates used to convert between currencies",
       },
       {
-        id: "search",
-        label: "Search",
-        href: "/search",
-        description:
-          "Transaction search grammar and supported autocomplete families.",
-        task: "CORE-01",
-        status: "available",
+        id: "preferences",
+        label: "Accounts on the overview",
+        href: "/preferences",
+        icon: "home",
+        description: "Choose which accounts the first page lists",
       },
     ],
   },
   {
-    id: "planning",
-    label: "Planning",
+    id: "data",
+    label: "Data",
     links: [
       {
-        id: "budgets",
-        label: "Budgets",
-        href: "/budgets",
-        description: "Budgets, period limits and available-budget context.",
-        task: "CORE-07",
-        status: "available",
-      },
-      {
-        id: "subscriptions",
-        label: "Subscriptions",
-        href: "/subscriptions",
-        description: "Subscriptions and bills with expected-payment timelines.",
-        task: "CORE-08",
-        status: "available",
-      },
-      {
-        id: "piggy-banks",
-        label: "Savings goals",
-        href: "/piggy-banks",
-        description: "Piggy banks, allocations and event history.",
-        task: "CORE-09",
-        status: "available",
-      },
-    ],
-  },
-  {
-    id: "organize",
-    label: "Organize",
-    links: [
-      {
-        id: "categories",
-        label: "Categories",
-        href: "/categories",
-        description: "Categories, tags and object groups.",
-        task: "CORE-10",
-        status: "available",
+        id: "export",
+        label: "Export and import",
+        href: "/export",
+        icon: "download",
+        description: "Download your data as CSV or import statements",
+        keywords: "csv backup importer",
       },
       {
         id: "attachments",
         label: "Attachments",
         href: "/attachments",
-        description: "Attachment metadata, upload, download and deletion.",
-        task: "CORE-11",
-        status: "available",
+        icon: "scroll",
+        description: "Receipts and files",
+        keywords: "receipts files",
+      },
+      {
+        id: "object-groups",
+        label: "Groups",
+        href: "/object-groups",
+        icon: "panel",
+        description: "Groups for subscriptions and savings goals",
       },
       {
         id: "link-types",
-        label: "Link types",
+        label: "Transaction links",
         href: "/link-types",
-        description: "Transaction link types, directions and related journals.",
-        task: "CORE-05",
-        status: "available",
-      },
-    ],
-  },
-  {
-    id: "automation",
-    label: "Automation",
-    links: [
-      {
-        id: "rules",
-        label: "Rules",
-        href: "/rules",
-        description: "Rule groups, triggers, actions and testing.",
-        task: "AUTO-01",
-        status: "available",
+        icon: "swap",
+        description: "Ways to relate two transactions, such as a refund",
+        keywords: "link types",
       },
       {
-        id: "webhooks",
-        label: "Webhooks",
-        href: "/webhooks",
-        description: "Webhook configuration and delivery diagnostics.",
-        task: "AUTO-03",
-        status: "available",
-      },
-      {
-        id: "recurrences",
-        label: "Recurrences",
-        href: "/recurrences",
-        description: "Recurring transaction schedules and generation.",
-        task: "AUTO-02",
-        status: "available",
-      },
-    ],
-  },
-  {
-    id: "analysis",
-    label: "Analysis",
-    links: [
-      {
-        id: "assistant",
-        label: "Assistant",
-        href: "/assistant",
-        description:
-          "Chat with a configured AI using read/write Firefly tools and approvals.",
-        task: "AI-01",
-        status: "available",
-      },
-      {
-        id: "insights",
-        label: "Insights",
-        href: "/insights",
-        description: "Expense, income and transfer aggregates.",
-        task: "ANA-02",
-        status: "available",
-      },
-      {
-        id: "reports",
-        label: "Reports",
-        href: "/reports",
-        description: "Report families remain residual unsupported.",
-        task: "ANA-03",
-        status: "available",
+        id: "maintenance",
+        label: "Delete data",
+        href: "/maintenance",
+        icon: "trash",
+        description: "Permanently remove whole kinds of data",
+        keywords: "maintenance purge destroy",
       },
     ],
   },
@@ -190,164 +204,77 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: "System",
     links: [
       {
-        id: "currencies",
-        label: "Currencies",
-        href: "/currencies",
-        description: "Currencies, primary currency and dated exchange rates.",
-        task: "SYS-01",
-        status: "available",
+        id: "security",
+        label: "Account and security",
+        href: "/security",
+        icon: "shield",
+        description: "Password, two-factor, access tokens, notifications",
+        keywords: "password mfa tokens profile notifications email",
       },
       {
-        id: "preferences",
-        label: "Preferences",
-        href: "/preferences",
-        description:
-          "Locale, page size, dashboard defaults and optional fields.",
-        task: "SYS-03",
-        status: "available",
-      },
-      {
-        id: "users",
-        label: "Users",
-        href: "/admin/users",
-        description: "Owner user and system configuration controls.",
-        task: "SYS-05",
-        status: "available",
+        id: "webhooks",
+        label: "Webhooks",
+        href: "/webhooks",
+        icon: "wifi",
+        description: "Tell other systems about changes",
       },
       {
         id: "administration",
         label: "Administration",
         href: "/administration",
-        description: "Administration title and primary currency.",
-        task: "SYS-02",
-        status: "available",
+        icon: "building",
+        description: "Its name and main currency",
       },
       {
-        id: "settings",
-        label: "Settings",
-        href: "/settings",
-        description:
-          "Appearance, connection, native account and security links.",
-        task: "FND-06",
-        status: "available",
-      },
-      {
-        id: "export",
-        label: "Export",
-        href: "/export",
-        description: "CSV exports and Data Importer handoff.",
-        task: "SYS-06",
-        status: "available",
-      },
-      {
-        id: "notifications",
-        label: "Notifications",
-        href: "/notifications",
-        description: "Native-only notification configuration (residual).",
-        task: "SYS-09",
-        status: "available",
-      },
-      {
-        id: "maintenance",
-        label: "Maintenance",
-        href: "/maintenance",
-        description: "Confirmed destructive data maintenance.",
-        task: "SYS-07",
-        status: "available",
+        id: "users",
+        label: "Users",
+        href: "/admin/users",
+        icon: "users",
+        description: "People with access to this installation",
       },
       {
         id: "help",
         label: "Help",
         href: "/help",
-        description:
-          "Version, connection diagnostics and native backend help links.",
-        task: "FND-06",
-        status: "available",
+        icon: "help",
+        description: "Keyboard shortcuts, common questions, versions",
+        keywords: "keyboard shortcuts about version",
       },
     ],
   },
 ];
 
-export const ALL_NAV_LINKS: readonly NavLink[] = NAV_GROUPS.flatMap(
-  (group) => group.links,
-);
+export const SETTINGS_LINK: NavLink = {
+  id: "settings",
+  label: "Settings",
+  href: "/settings",
+  icon: "gear",
+  description: "Appearance, currencies, data and system",
+  keywords: "appearance theme dark light",
+};
 
-export const BOTTOM_NAV_LINKS: readonly NavLink[] = ALL_NAV_LINKS.filter(
-  (link) =>
-    link.id === "overview" ||
-    link.id === "accounts" ||
-    link.id === "transactions" ||
-    link.id === "budgets",
+export const ALL_NAV_LINKS: readonly NavLink[] = [
+  ...MAIN_NAV,
+  ...ORGANISE_NAV,
+  ASSISTANT_LINK,
+  SETTINGS_LINK,
+  ...SETTINGS_NAV.flatMap((group) => group.links),
+];
+
+const SETTINGS_IDS = new Set(
+  SETTINGS_NAV.flatMap((group) => group.links.map((link) => link.id)),
 );
 
 export function findNavLinkByPath(pathname: string): NavLink | undefined {
-  if (pathname === "/") return ALL_NAV_LINKS.find((link) => link.href === "/");
-  return ALL_NAV_LINKS.find(
-    (link) => link.href !== "/" && pathname.startsWith(link.href),
+  return ALL_NAV_LINKS.find((link) =>
+    link.href === "/"
+      ? pathname === "/"
+      : pathname === link.href || pathname.startsWith(`${link.href}/`),
   );
 }
 
-export function findNavLinkBySegment(segment: string): NavLink | undefined {
-  return ALL_NAV_LINKS.find((link) => link.href === `/${segment}`);
-}
-
-export function getNavIcon(id: string): string {
-  switch (id) {
-    case "overview":
-      return "grid";
-    case "accounts":
-      return "card";
-    case "transactions":
-      return "swap";
-    case "search":
-      return "search";
-    case "budgets":
-      return "pie";
-    case "subscriptions":
-      return "repeat";
-    case "piggy-banks":
-      return "jar";
-    case "categories":
-    case "tags":
-      return "tag";
-    case "attachments":
-      return "upload";
-    case "object-groups":
-      return "panel";
-    case "link-types":
-      return "swap";
-    case "rules":
-      return "bolt";
-    case "webhooks":
-      return "wifi";
-    case "recurrences":
-      return "repeat";
-    case "assistant":
-      return "sparkle";
-    case "insights":
-    case "reports":
-    case "exchange-rates":
-      return "chart";
-    case "currencies":
-      return "percent";
-    case "preferences":
-      return "sparkle";
-    case "users":
-    case "admin-users":
-      return "user";
-    case "administration":
-      return "users";
-    case "settings":
-      return "gear";
-    case "export":
-      return "download";
-    case "notifications":
-      return "bell";
-    case "maintenance":
-      return "refresh";
-    case "help":
-      return "help";
-    default:
-      return "grid";
-  }
+/** The sidebar entry to highlight: settings pages light up "Settings". */
+export function activeNavId(pathname: string): string | undefined {
+  const link = findNavLinkByPath(pathname);
+  return link && SETTINGS_IDS.has(link.id) ? SETTINGS_LINK.id : link?.id;
 }

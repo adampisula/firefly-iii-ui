@@ -1,405 +1,271 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getSessionApiContext } from "@/lib/auth/api-context";
+import type { ReactNode } from "react";
+import { CardHead, Notice, PageHead } from "@/components/kit/page";
+import { Icon } from "@/components/ui/icon";
+import { MoneyDisplay } from "@/components/kit/money";
+import {
+  DetailActions,
+  FilesCard,
+  LinksCard,
+} from "@/features/transactions/detail-panels";
+import { toFeedItem } from "@/features/transactions/feed";
 import {
   getJournalLinks,
   getTransactionAttachments,
   getTransactionGroup,
+  getTransactionJournalGroup,
   getTransactionPiggyEvents,
-  transactionTypeLabel,
-  type JournalLinkView,
+  type TransactionJournalView,
 } from "@/features/transactions/service";
-import {
-  DeleteJournalDialog,
-  DeleteTransactionDialog,
-} from "@/features/transactions/transaction-delete-dialogs";
 import { listLinkTypes } from "@/features/transaction-actions/service";
-import { TransactionActionsPanel } from "@/features/transaction-actions/transaction-actions-panel";
-import { ErrorState, PermissionState } from "@/components/shell/states";
-import { MoneyDisplay, Status } from "@/components/ui/primitives";
+import { openPage, settle } from "@/lib/page-context";
+import { friendlyDay, longDay } from "@/lib/period";
 
-import { formatDisplayDate } from "@/lib/finance/dates";
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Transaction" };
 
-function valueOrMissing(value: string | number | null | undefined): string {
-  if (value === null || value === undefined || value === "")
-    return "Not reported";
-  return String(value);
+const KINDS: Readonly<Record<string, string>> = {
+  withdrawal: "Expense",
+  deposit: "Income",
+  transfer: "Transfer",
+  "opening balance": "Opening balance",
+  reconciliation: "Balance correction",
+};
+
+function Party({ id, name }: { id: string; name: string }) {
+  return id ? <Link href={`/accounts/${id}`}>{name}</Link> : name;
 }
 
-function AccountRef({
-  id,
-  name,
-  type,
-}: {
-  id: string;
-  name: string;
-  type: string;
-}) {
-  const href =
-    type === "asset" || type === "liability" ? `/accounts/${id}` : null;
-  return href ? (
-    <Link className="text-link" href={href}>
-      {name}
-    </Link>
-  ) : (
-    <span>{name}</span>
-  );
+/** Everything about one part, leaving out what was never filled in. */
+function facts(row: TransactionJournalView): [string, ReactNode][] {
+  const list: [string, ReactNode][] = [
+    ["From", <Party key="s" id={row.sourceId} name={row.sourceName} />],
+    ["To", <Party key="d" id={row.destinationId} name={row.destinationName} />],
+    [
+      "Category",
+      row.categoryId ? (
+        <Link href={`/categories/${row.categoryId}`}>{row.categoryName}</Link>
+      ) : null,
+    ],
+    [
+      "Budget",
+      row.budgetId ? (
+        <Link href={`/budgets/${row.budgetId}`}>{row.budgetName}</Link>
+      ) : null,
+    ],
+    [
+      "Subscription",
+      row.billId ? (
+        <Link href={`/subscriptions/${row.billId}`}>{row.billName}</Link>
+      ) : null,
+    ],
+    [
+      "Tags",
+      row.tags.length > 0 ? (
+        <span className="k-actions k-actions--end">
+          {row.tags.map((tag) => (
+            <Link
+              key={tag}
+              className="k-chip"
+              href={`/transactions?period=all&tag=${encodeURIComponent(tag)}`}
+            >
+              {tag}
+            </Link>
+          ))}
+        </span>
+      ) : null,
+    ],
+    [
+      "Other currency",
+      row.foreignAmount && row.foreignCurrencyCode ? (
+        <MoneyDisplay
+          amount={row.foreignAmount}
+          currency={row.foreignCurrencyCode}
+          decimalPlaces={row.foreignDecimalPlaces}
+        />
+      ) : null,
+    ],
+    ["Notes", row.notes ? <span className="k-pre">{row.notes}</span> : null],
+    ...(
+      [
+        ["Booked", row.bookDate],
+        ["Processed", row.processDate],
+        ["Due", row.dueDate],
+        ["Paid", row.paymentDate],
+        ["Invoiced", row.invoiceDate],
+        ["Interest date", row.interestDate],
+      ] as const
+    ).map(
+      ([label, date]) =>
+        [label, date ? longDay(date) : null] as [string, ReactNode],
+    ),
+    ["Reference", row.internalReference],
+    ["External ID", row.externalId],
+    [
+      "Created by",
+      row.recurrenceId ? (
+        <Link href={`/recurrences/${row.recurrenceId}`}>
+          A recurring transaction
+        </Link>
+      ) : null,
+    ],
+  ];
+  return list.filter(([, value]) => value !== null && value !== "");
 }
 
-function LinksGroup({ links }: { links: readonly JournalLinkView[] }) {
-  if (links.length === 0) {
-    return (
-      <p className="muted-note">
-        No transaction links reported for this journal.
-      </p>
-    );
-  }
-  return (
-    <ul className="journal-list">
-      {links.map((link) => (
-        <li key={link.id}>
-          Link {link.id}: journal {link.inwardId} ↔ journal {link.outwardId}{" "}
-          (type {link.linkTypeId})
-          {link.notes ? (
-            <span className="muted-note"> · {link.notes}</span>
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  );
+function fileSize(bytes: number): string {
+  return bytes >= 1_000_000
+    ? `${(bytes / 1_000_000).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1000))} kB`;
 }
 
-export default async function TransactionDetailPage({
+export default async function TransactionPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
   if (!/^\d+$/.test(id)) notFound();
-  const resolved = await searchParams;
-  const rawJournal = Array.isArray(resolved.journal)
-    ? resolved.journal[0]
-    : resolved.journal;
-  const selectedJournalId =
-    rawJournal && /^\d+$/.test(rawJournal) ? rawJournal : null;
-
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context) {
-    return (
-      <ErrorState level={1} title="Connect to view this transaction">
-        <Link className="text-link" href="/">
-          Connect account
-        </Link>
-      </ErrorState>
-    );
-  }
-  if (context.compatibility.status !== "verified") {
-    return (
-      <ErrorState level={1} title="Transaction access is blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  }
-
-  let group;
-  let attachments;
-  let piggyEvents;
-  let linksByJournal: { journalId: string; links: JournalLinkView[] }[] = [];
-  let linkTypes = [];
-  try {
-    group = await getTransactionGroup(context.client, id);
-    if (!group) notFound();
-    [attachments, piggyEvents] = await Promise.all([
-      getTransactionAttachments(context.client, group.id).catch(() => []),
-      getTransactionPiggyEvents(context.client, group.id).catch(() => []),
-    ]);
-    [linksByJournal, linkTypes] = await Promise.all([
-      Promise.all(
-        group.journals.map(async (journal) => ({
-          journalId: journal.journalId,
-          links: await getJournalLinks(context.client, journal.journalId).catch(
-            () => [],
-          ),
-        })),
+  const { client, today } = await openPage();
+  const group = await getTransactionGroup(client, id);
+  const item = group ? toFeedItem(group) : null;
+  if (!group || !item) notFound();
+  const first = group.journals[0];
+  const split = group.journals.length > 1;
+  const [files, savings, linkTypes, rawLinks] = await Promise.all([
+    settle(getTransactionAttachments(client, id), []),
+    settle(getTransactionPiggyEvents(client, id), []),
+    settle(listLinkTypes(client), []),
+    Promise.all(
+      group.journals.map((row) =>
+        settle(getJournalLinks(client, row.journalId), []),
       ),
-      listLinkTypes(context.client).catch(() => []),
-    ]);
-  } catch {
-    return (
-      <ErrorState level={1} title="Transaction could not be loaded">
-        <p>
-          The transaction may have been deleted or you may not have permission
-          to view it.
-        </p>
-        <Link className="text-link" href="/transactions">
-          Return to transactions
-        </Link>
-      </ErrorState>
-    );
-  }
+    ),
+  ]);
+  const own = new Set(group.journals.map((row) => row.journalId));
+  const links = await Promise.all(
+    [...new Map(rawLinks.flat().map((link) => [link.id, link])).values()].map(
+      async (link) => {
+        const inward = own.has(link.inwardId);
+        const type = linkTypes.find((entry) => entry.id === link.linkTypeId);
+        const other = inward ? link.outwardId : link.inwardId;
+        const target = await settle(
+          getTransactionJournalGroup(client, other),
+          null,
+        );
+        return {
+          id: link.id,
+          phrase: (inward ? type?.inward : type?.outward) ?? "relates to",
+          href: `/transactions/${target?.id ?? id}`,
+          title: target
+            ? `${target.title}, ${friendlyDay(target.journals[0].date, today)}`
+            : "Unavailable transaction",
+        };
+      },
+    ),
+  );
 
-  const selected = selectedJournalId
-    ? group.journals.find((journal) => journal.journalId === selectedJournalId)
-    : undefined;
+  const payee =
+    item.type === "withdrawal"
+      ? first.destinationName
+      : item.type === "deposit"
+        ? first.sourceName
+        : null;
+  const ruleHref =
+    !split && payee && first.categoryName
+      ? `/rules/new?${new URLSearchParams({ payee, category: first.categoryName })}`
+      : null;
 
   return (
-    <div className="page-stack">
-      <section className="panel">
-        <p className="eyebrow">Transaction group {group.id}</p>
-        <h1>{group.title}</h1>
-        <p className="result-meta">
-          <Status kind="neutral">
-            {group.journals.length} journal
-            {group.journals.length === 1 ? "" : "s"}
-          </Status>
-          {selected ? (
-            <Status kind="success">Selected split {selected.journalId}</Status>
-          ) : null}
-        </p>
-        {selectedJournalId && !selected ? (
-          <p className="muted-note">
-            The requested journal does not belong to this group. No split is
-            highlighted, and the group remains unchanged.
-          </p>
-        ) : null}
-        <div className="button-row">
-          <Link className="button-link" href={`/transactions/${group.id}/edit`}>
-            Edit transaction
-          </Link>
-          <DeleteTransactionDialog groupId={group.id} title={group.title} />
-          <Link className="text-link" href="/transactions">
-            Back to transaction list
-          </Link>
-        </div>
-      </section>
-
-      {group.journals.map((journal) => {
-        const links =
-          linksByJournal.find((item) => item.journalId === journal.journalId)
-            ?.links ?? [];
-        const highlighted = selectedJournalId === journal.journalId;
-        return (
-          <section
-            className="panel"
-            key={journal.journalId}
-            aria-labelledby={`journal-${journal.journalId}`}
-            data-highlighted={highlighted || undefined}
-          >
-            <p className="eyebrow">
-              Journal {journal.journalId} · order {journal.order}
-            </p>
-            <h2 id={`journal-${journal.journalId}`}>{journal.description}</h2>
-            <p className="result-meta">
-              <Status kind="neutral">
-                {transactionTypeLabel(journal.type)}
-              </Status>
-              <Status kind={journal.reconciled ? "success" : "neutral"}>
-                {journal.reconciled ? "Reconciled" : "Not reconciled"}
-              </Status>
-              <Status kind="neutral">
-                <MoneyDisplay
-                  amount={journal.amount}
-                  currency={journal.currencyCode}
-                  decimalPlaces={journal.decimalPlaces}
-                />
-              </Status>
-              {journal.foreignAmount && journal.foreignCurrencyCode ? (
-                <Status kind="neutral">
-                  Foreign{" "}
-                  <MoneyDisplay
-                    amount={journal.foreignAmount}
-                    currency={journal.foreignCurrencyCode}
-                    decimalPlaces={journal.foreignDecimalPlaces}
-                  />
-                </Status>
-              ) : null}
-            </p>
-            <dl className="detail-list">
-              <div>
-                <dt>Date</dt>
-                <dd>{formatDisplayDate(journal.date)}</dd>
-              </div>
-              <div>
-                <dt>Source</dt>
-                <dd>
-                  <AccountRef
-                    id={journal.sourceId}
-                    name={journal.sourceName}
-                    type={journal.sourceType}
-                  />
-                  {journal.sourceIban ? ` · ${journal.sourceIban}` : ""}
-                </dd>
-              </div>
-              <div>
-                <dt>Destination</dt>
-                <dd>
-                  <AccountRef
-                    id={journal.destinationId}
-                    name={journal.destinationName}
-                    type={journal.destinationType}
-                  />
-                  {journal.destinationIban
-                    ? ` · ${journal.destinationIban}`
-                    : ""}
-                </dd>
-              </div>
-              <div>
-                <dt>Category</dt>
-                <dd>{valueOrMissing(journal.categoryName)}</dd>
-              </div>
-              <div>
-                <dt>Budget</dt>
-                <dd>{valueOrMissing(journal.budgetName)}</dd>
-              </div>
-              <div>
-                <dt>Subscription / bill</dt>
-                <dd>{valueOrMissing(journal.billName)}</dd>
-              </div>
-              <div>
-                <dt>Tags</dt>
-                <dd>
-                  {journal.tags.length > 0 ? journal.tags.join(", ") : "None"}
-                </dd>
-              </div>
-              <div>
-                <dt>Internal reference</dt>
-                <dd>{valueOrMissing(journal.internalReference)}</dd>
-              </div>
-              <div>
-                <dt>External ID</dt>
-                <dd>{valueOrMissing(journal.externalId)}</dd>
-              </div>
-              <div>
-                <dt>Original source</dt>
-                <dd>{valueOrMissing(journal.originalSource)}</dd>
-              </div>
-              <div>
-                <dt>Recurrence ID</dt>
-                <dd>{valueOrMissing(journal.recurrenceId)}</dd>
-              </div>
-              <div>
-                <dt>Interest date</dt>
-                <dd>{valueOrMissing(journal.interestDate)}</dd>
-              </div>
-              <div>
-                <dt>Book date</dt>
-                <dd>{valueOrMissing(journal.bookDate)}</dd>
-              </div>
-              <div>
-                <dt>Process date</dt>
-                <dd>{valueOrMissing(journal.processDate)}</dd>
-              </div>
-              <div>
-                <dt>Due date</dt>
-                <dd>{valueOrMissing(journal.dueDate)}</dd>
-              </div>
-              <div>
-                <dt>Payment date</dt>
-                <dd>{valueOrMissing(journal.paymentDate)}</dd>
-              </div>
-              <div>
-                <dt>Invoice date</dt>
-                <dd>{valueOrMissing(journal.invoiceDate)}</dd>
-              </div>
-              <div>
-                <dt>Location</dt>
-                <dd>
-                  {journal.latitude !== null && journal.longitude !== null
-                    ? `${journal.latitude}, ${journal.longitude} (zoom ${valueOrMissing(journal.zoomLevel)})`
-                    : "No location"}
-                </dd>
-              </div>
-            </dl>
-            {journal.notes ? (
-              <>
-                <h3>Notes</h3>
-                <p className="pre-wrap">{journal.notes}</p>
-              </>
-            ) : null}
-            <h3>Links</h3>
-            <LinksGroup links={links} />
-            {!journal.reconciled && group.journals.length > 1 ? (
-              <div className="button-row">
-                <DeleteJournalDialog
-                  groupId={group.id}
-                  journalId={journal.journalId}
-                />
-              </div>
-            ) : null}
-          </section>
-        );
-      })}
-
-      <TransactionActionsPanel
-        group={group}
-        selectedJournalId={selectedJournalId}
-        linkTypes={linkTypes}
-        links={linksByJournal.flatMap((item) =>
-          item.links.map((link) => ({
-            id: link.id,
-            inwardId: link.inwardId,
-            outwardId: link.outwardId,
-            linkTypeId: link.linkTypeId,
-            notes: link.notes,
-          })),
-        )}
+    <div className="k-page k-narrow">
+      <PageHead
+        title={item.title}
+        lede={`${KINDS[item.type] ?? item.type} · ${longDay(item.date)}`}
+        back={{ href: "/transactions", label: "Transactions" }}
       />
-
-      <section className="panel">
-        <h2>Attachments</h2>
-        {attachments.length === 0 ? (
-          <p className="muted-note">No attachments reported for this group.</p>
-        ) : (
-          <ul className="link-list">
-            {attachments.map((attachment) => (
-              <li key={attachment.id}>
-                {attachment.title}
-                <span className="muted-note">
-                  {" "}
-                  · {attachment.filename || "No filename"} ·{" "}
-                  {attachment.mime || "Unknown type"} · {attachment.size} bytes
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="muted-note">
-          Download and preview controls arrive with CORE-11. Only metadata is
-          shown here.
+      <section className="k-card">
+        <p className={`k-hero k-num${item.type === "deposit" ? " k-pos" : ""}`}>
+          <MoneyDisplay
+            amount={item.amount}
+            currency={item.currencyCode}
+            decimalPlaces={item.decimalPlaces}
+            signed={item.type === "deposit"}
+          />
         </p>
-      </section>
-
-      <section className="panel">
-        <h2>Piggy-bank events</h2>
-        {piggyEvents.length === 0 ? (
-          <p className="muted-note">No piggy-bank events reported.</p>
-        ) : (
-          <ul className="link-list">
-            {piggyEvents.map((event) => (
-              <li key={event.id}>
-                {event.piggyBankName ??
-                  `Piggy bank ${event.piggyBankId ?? "unknown"}`}
-                {event.date ? ` · ${formatDisplayDate(event.date)}` : ""} ·
-                amount {event.amount}
-                {event.journalId ? ` · journal ${event.journalId}` : ""}
-              </li>
+        <DetailActions
+          id={id}
+          title={item.title}
+          editable={item.type in KINDS && !/balance|recon/.test(item.type)}
+          reconciled={item.reconciled}
+        />
+        {split ? null : (
+          <dl className="k-facts k-facts--after">
+            {facts(first).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
             ))}
-          </ul>
+          </dl>
         )}
+        {ruleHref ? (
+          <Link className="k-btn k-btn--sm" href={ruleHref}>
+            <Icon name="bolt" size={16} />
+            Always use {first.categoryName} for {payee}
+          </Link>
+        ) : null}
       </section>
-
-      <section className="panel">
-        <PermissionState title="Audit log unavailable">
-          <p>
-            Firefly 6.7.9 exposes no audit-log API operation. The native
-            audit-log workflow remains an explicit GAP-06 residual and is not
-            simulated here.
-          </p>
-        </PermissionState>
-      </section>
+      {split
+        ? [...group.journals]
+            .sort((a, b) => Number(a.journalId) - Number(b.journalId))
+            .map((row) => (
+              <section className="k-card" key={row.journalId}>
+                <CardHead title={row.description}>
+                  <strong className="k-num">
+                    <MoneyDisplay
+                      amount={row.amount}
+                      currency={row.currencyCode}
+                      decimalPlaces={row.decimalPlaces}
+                    />
+                  </strong>
+                </CardHead>
+                <dl className="k-facts">
+                  {facts(row).map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))
+        : null}
+      {savings.length > 0 ? (
+        <Notice icon="target">
+          This also moved money for{" "}
+          {savings
+            .map((event) => event.piggyBankName ?? "a savings goal")
+            .join(", ")}
+          .
+        </Notice>
+      ) : null}
+      <FilesCard
+        journalId={first.journalId}
+        files={files.map((file) => ({
+          id: file.id,
+          title: file.title || file.filename || "File",
+          detail: fileSize(file.size),
+        }))}
+      />
+      <LinksCard
+        journalId={first.journalId}
+        links={links}
+        phrases={linkTypes.flatMap((type) => [
+          { value: `${type.id}:inward`, label: type.inward },
+          { value: `${type.id}:outward`, label: type.outward },
+        ])}
+      />
     </div>
   );
 }

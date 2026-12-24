@@ -7,7 +7,7 @@ const css = await readFile(
   "utf8",
 );
 
-test("design tokens use only the seven registered palette literals", () => {
+test("design tokens use only registered palette literals", () => {
   const colors = [...css.matchAll(/#[0-9a-fA-F]{6}/g)].map(([color]) =>
     color.toLowerCase(),
   );
@@ -19,6 +19,10 @@ test("design tokens use only the seven registered palette literals", () => {
     "#dbdbdb",
     "#137a50",
     "#6ee0a1",
+    "#b3402b",
+    "#ff9b85",
+    "#855600",
+    "#f0c062",
   ]);
 
   assert.ok(colors.length >= registered.size);

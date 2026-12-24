@@ -11,6 +11,7 @@ export interface MoneyValue {
   noAvailableBudgets?: boolean;
 }
 export interface ChartPoint {
+  id?: string;
   label: string;
   value: string;
   currencyCode: string;
@@ -96,11 +97,17 @@ export function mapInsights(payload: unknown): ChartPoint[] {
       : [];
   return data.flatMap((value) => {
     const item = asRecord(value);
-    const label = text(item.title) || text(item.key);
-    const raw = (item.monetary_value ?? item.amount ?? item.value) as unknown;
+    // Totals have no name; the rest are { id, name, difference, ... }.
+    const label =
+      text(item.name) || text(item.title) || text(item.key) || "Total";
+    const raw = (item.difference ??
+      item.monetary_value ??
+      item.amount ??
+      item.value) as unknown;
     if (!label || raw === undefined || raw === null) return [];
     return [
       {
+        id: text(item.id),
         label,
         value: String(raw),
         currencyCode: text(item.currency_code),
@@ -119,50 +126,6 @@ export async function getSummary(
     query: { start, end },
   });
   return mapSummary(response.data);
-}
-export async function getChart(
-  client: ApiClient,
-  operation:
-    | "chart.balance.balance"
-    | "chart.account.overview"
-    | "chart.budget.overview"
-    | "chart.budget.overview-with-limits"
-    | "chart.category.overview",
-  start: string,
-  end: string,
-): Promise<ChartPoint[]> {
-  const response = await client.request(operation, { query: { start, end } });
-  return mapChart(response.data);
-}
-
-export function rangeFromKey(key: string | undefined): {
-  start: string;
-  end: string;
-  label: string;
-} {
-  const now = new Date();
-  const end = now.toISOString().slice(0, 10);
-  const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  if (key === "last-30-days") {
-    const start = new Date(now);
-    start.setUTCDate(start.getUTCDate() - 29);
-    return {
-      start: start.toISOString().slice(0, 10),
-      end,
-      label: "Last 30 days",
-    };
-  }
-  if (key === "year-to-date") {
-    return {
-      start: `${now.getUTCFullYear()}-01-01`,
-      end,
-      label: "Year to date",
-    };
-  }
-  if (key === "all") {
-    return { start: "2000-01-01", end, label: "All time" };
-  }
-  return { start: first.toISOString().slice(0, 10), end, label: "This month" };
 }
 
 export type InsightOperation =
@@ -202,124 +165,3 @@ export async function getInsight(
   const response = await client.request(operation, { query: { start, end } });
   return mapInsights(response.data);
 }
-
-export const INSIGHT_OPTIONS: readonly {
-  value: InsightOperation;
-  label: string;
-  family: string;
-}[] = [
-  {
-    value: "insight.expense.expense",
-    label: "Expenses by account",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.asset",
-    label: "Expenses from asset",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.total",
-    label: "Total expenses",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.bill",
-    label: "Expenses by subscription",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.no-bill",
-    label: "Expenses without subscription",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.subscription",
-    label: "Expenses by subscription",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.no-subscription",
-    label: "Expenses without subscription",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.budget",
-    label: "Expenses by budget",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.no-budget",
-    label: "Expenses without budget",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.category",
-    label: "Expenses by category",
-    family: "expense",
-  },
-  {
-    value: "insight.expense.no-category",
-    label: "Expenses without category",
-    family: "expense",
-  },
-  { value: "insight.expense.tag", label: "Expenses by tag", family: "expense" },
-  {
-    value: "insight.expense.no-tag",
-    label: "Expenses without tag",
-    family: "expense",
-  },
-  {
-    value: "insight.income.revenue",
-    label: "Income by revenue",
-    family: "income",
-  },
-  { value: "insight.income.asset", label: "Income by asset", family: "income" },
-  { value: "insight.income.total", label: "Total income", family: "income" },
-  {
-    value: "insight.income.category",
-    label: "Income by category",
-    family: "income",
-  },
-  {
-    value: "insight.income.no-category",
-    label: "Income without category",
-    family: "income",
-  },
-  { value: "insight.income.tag", label: "Income by tag", family: "income" },
-  {
-    value: "insight.income.no-tag",
-    label: "Income without tag",
-    family: "income",
-  },
-  {
-    value: "insight.transfer.asset",
-    label: "Transfers by asset",
-    family: "transfer",
-  },
-  {
-    value: "insight.transfer.category",
-    label: "Transfers by category",
-    family: "transfer",
-  },
-  {
-    value: "insight.transfer.no-category",
-    label: "Transfers without category",
-    family: "transfer",
-  },
-  {
-    value: "insight.transfer.tag",
-    label: "Transfers by tag",
-    family: "transfer",
-  },
-  {
-    value: "insight.transfer.no-tag",
-    label: "Transfers without tag",
-    family: "transfer",
-  },
-  {
-    value: "insight.transfer.total",
-    label: "Total transfers",
-    family: "transfer",
-  },
-];

@@ -5,10 +5,17 @@ import {
   type CompatibilityState,
 } from "./compatibility.ts";
 import {
+  ApiClientError,
+  errorForStatus,
+  fieldMessagesFromResponse,
+} from "./errors.ts";
+import {
   API_OPERATIONS,
   resolveOperationPath,
   type ApiOperation,
 } from "./operations.ts";
+
+export { ApiClientError };
 
 if (typeof window !== "undefined") {
   throw new Error("Firefly API client is server-only.");
@@ -38,28 +45,6 @@ export interface ApiResponse<T = unknown> {
   data: T;
 }
 
-export class ApiClientError extends Error {
-  readonly code: string;
-  readonly status: number | undefined;
-  readonly retryable: boolean;
-  readonly fieldPaths: readonly string[];
-
-  constructor(
-    message: string,
-    code: string,
-    status?: number,
-    retryable = false,
-    fieldPaths: readonly string[] = [],
-  ) {
-    super(message);
-    this.name = "ApiClientError";
-    this.code = code;
-    this.status = status;
-    this.retryable = retryable;
-    this.fieldPaths = fieldPaths;
-  }
-}
-
 function queryParams(query: ApiQuery | undefined): URLSearchParams {
   if (!query) return new URLSearchParams();
   if (query instanceof URLSearchParams) return new URLSearchParams(query);
@@ -70,53 +55,6 @@ function queryParams(query: ApiQuery | undefined): URLSearchParams {
       result.append(key, String(value));
   }
   return result;
-}
-
-function errorForStatus(
-  status: number,
-  retryable: boolean,
-  fieldPaths: readonly string[] = [],
-): ApiClientError {
-  const messageByStatus: Readonly<Record<number, string>> = {
-    401: "The backend rejected this request or the connected user lacks permission.",
-    404: "The requested Firefly resource was not found.",
-    406: "The backend does not support the requested response format.",
-    409: "The request conflicts with the current Firefly data.",
-    415: "The backend rejected the request content type.",
-    422: "The backend rejected one or more request fields.",
-  };
-  const message =
-    messageByStatus[status] ??
-    (status >= 500
-      ? "Firefly could not complete the request. Check the connection before trying again."
-      : "The Firefly request could not be completed.");
-  return new ApiClientError(
-    message,
-    `upstream_${status}`,
-    status,
-    retryable && (status === 408 || status === 429 || status >= 500),
-    fieldPaths,
-  );
-}
-
-async function fieldPathsFromResponse(response: Response): Promise<string[]> {
-  try {
-    const payload: unknown = await response.clone().json();
-    if (typeof payload !== "object" || payload === null) return [];
-    const root = payload as Record<string, unknown>;
-    const errors = root.errors;
-    if (typeof errors !== "object" || errors === null || Array.isArray(errors))
-      return [];
-    return Object.keys(errors)
-      .filter((path) =>
-        /^[a-zA-Z][a-zA-Z0-9_-]*(?:(?:\.[a-zA-Z0-9_-]+)|(?:\[\d+\])){0,20}$/.test(
-          path,
-        ),
-      )
-      .slice(0, 50);
-  } catch {
-    return [];
-  }
 }
 
 async function decodeBody(response: Response): Promise<ApiBody> {
@@ -251,7 +189,7 @@ export function createApiClient(options: ApiClientOptions) {
         throw errorForStatus(
           response.status,
           definition.method === "GET",
-          await fieldPathsFromResponse(response),
+          await fieldMessagesFromResponse(response),
         );
       }
       const responseHeaders = new Headers(response.headers);

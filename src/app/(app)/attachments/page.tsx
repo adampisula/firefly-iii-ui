@@ -1,104 +1,107 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getSessionApiContext } from "@/lib/auth/api-context";
-import { listAttachments } from "@/features/attachments/service";
-import { CreateAttachmentForm } from "@/features/attachments/attachment-forms";
-import { ErrorState, PermissionState } from "@/components/shell/states";
-import { PageHeader } from "@/components/ui/primitives";
+import { Empty, PageHead } from "@/components/kit/page";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { Icon } from "@/components/ui/icon";
+import {
+  listAttachments,
+  type AttachmentRecord,
+} from "@/features/attachments/service";
+import { AttachmentForm, DeleteAttachment } from "@/features/settings/forms";
+import { friendlyDay } from "@/lib/period";
+import { openPage } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Attachments" };
+
+const PLACES: Record<string, [string, string]> = {
+  TransactionJournal: ["/transactions/journal", "transaction"],
+  Account: ["/accounts", "account"],
+  Bill: ["/subscriptions", "subscription"],
+  Budget: ["/budgets", "budget"],
+  Category: ["/categories", "category"],
+  PiggyBank: ["/piggy-banks", "savings goal"],
+  Recurrence: ["/recurrences", "recurring transaction"],
+};
+
+function size(bytes: number): string {
+  return bytes >= 1_000_000
+    ? `${(bytes / 1_000_000).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1000))} kB`;
+}
+
+function place(file: AttachmentRecord) {
+  const found = PLACES[file.attachableType];
+  return found
+    ? { href: `${found[0]}/${file.attachableId}`, label: found[1] }
+    : null;
+}
 
 export default async function AttachmentsPage() {
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <div className="page-stack">
-        <section className="panel">
-          <p className="eyebrow">Attachments</p>
-          <h1>Connect to manage attachments</h1>
-          <Link className="button-link" href="/">
-            Connect account
-          </Link>
-        </section>
-      </div>
-    );
-  if (context.compatibility.status !== "verified")
-    return (
-      <ErrorState level={1} title="Attachments are blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  let attachments;
-  try {
-    attachments = await listAttachments(context.client);
-  } catch {
-    return (
-      <ErrorState level={1} title="Attachments could not be loaded">
-        <p>Check the connection.</p>
-      </ErrorState>
-    );
-  }
+  const { client, today } = await openPage();
+  const files = (await listAttachments(client)).sort((left, right) =>
+    (right.createdAt ?? "").localeCompare(left.createdAt ?? ""),
+  );
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Attachments"
+    <div className="k-page k-narrow">
+      <PageHead
         title="Attachments"
-        lede="Metadata, binary upload, download and deletion through existing attachment operations. Files never pass through browser storage."
+        lede="Receipts and other files. Add one on a transaction's page."
+        back={{ href: "/settings", label: "Settings" }}
       />
-      <section className="panel">
-        <h2>Attachment list</h2>
-        {attachments.length === 0 ? (
-          <PermissionState title="No attachments">
-            <p>Create one below.</p>
-          </PermissionState>
+      <section className="k-card k-card--flush">
+        {files.length === 0 ? (
+          <Empty icon="scroll" title="No files yet" />
         ) : (
-          <div
-            className="table-scroll"
-            tabIndex={0}
-            role="region"
-            aria-label="Attachments"
-          >
-            <table className="data-table">
-              <caption>Attachments</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Title</th>
-                  <th scope="col">File</th>
-                  <th scope="col">Attached to</th>
-                  <th scope="col">Size</th>
-                </tr>
-              </thead>
-              <tbody>
-                {attachments.map((attachment) => (
-                  <tr key={attachment.id}>
-                    <td>
-                      <Link
-                        className="text-link"
-                        href={`/attachments/${attachment.id}`}
-                      >
-                        {attachment.title}
-                      </Link>
-                    </td>
-                    <td>
-                      {attachment.filename || "No filename"}
-                      <span className="muted-note">
-                        {" "}
-                        · {attachment.mime || "unknown"}
+          <ul className="k-list">
+            {files.map((file) => {
+              const owner = place(file);
+              const title = file.title || file.filename;
+              return (
+                <li className="k-item" key={file.id}>
+                  <span className="k-ico" aria-hidden="true">
+                    <Icon name="scroll" size={19} />
+                  </span>
+                  <div className="k-item__main">
+                    <a
+                      className="k-item__title"
+                      href={`/api/attachments/${file.id}/download`}
+                    >
+                      {title}
+                    </a>
+                    <div className="k-item__sub">
+                      <span>
+                        {[
+                          size(file.size),
+                          file.createdAt
+                            ? friendlyDay(file.createdAt.slice(0, 10), today)
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </span>
-                    </td>
-                    <td>
-                      {attachment.attachableType} {attachment.attachableId}
-                    </td>
-                    <td>{attachment.size} bytes</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      {owner ? (
+                        <Link href={owner.href}>Open {owner.label}</Link>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="k-item__end k-actions">
+                    <SheetButton
+                      label="Edit"
+                      title={`Edit ${title}`}
+                      icon="edit"
+                      className="k-btn k-btn--ghost k-btn--sm"
+                    >
+                      <AttachmentForm
+                        file={{ id: file.id, title, notes: file.notes }}
+                      />
+                    </SheetButton>
+                    <DeleteAttachment id={file.id} title={title} />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
-      </section>
-      <section className="panel">
-        <h2>Create attachment</h2>
-        <CreateAttachmentForm />
       </section>
     </div>
   );

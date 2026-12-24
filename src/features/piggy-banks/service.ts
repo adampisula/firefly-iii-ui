@@ -1,3 +1,4 @@
+import { addAmounts, negate } from "../../lib/finance/decimal.ts";
 import type { createApiClient } from "../../lib/api/client.ts";
 
 export type ApiClient = ReturnType<typeof createApiClient>;
@@ -18,6 +19,9 @@ export interface PiggyBankRecord {
   currencyCode: string;
   decimalPlaces: number;
   percentage: number | null;
+  /** What to put aside each month to make the target date. */
+  savePerMonth: string | null;
+  leftToSave: string | null;
   startDate: string | null;
   targetDate: string | null;
   order: number;
@@ -75,6 +79,8 @@ export function mapPiggyBanks(payload: unknown): PiggyBankRecord[] {
           typeof attributes.percentage === "number"
             ? attributes.percentage
             : null,
+        savePerMonth: nullableText(attributes.save_per_month),
+        leftToSave: nullableText(attributes.left_to_save),
         startDate: nullableText(attributes.start_date),
         targetDate: nullableText(attributes.target_date),
         order: num(attributes.order),
@@ -118,7 +124,9 @@ export function mapPiggyEvents(payload: unknown): PiggyEvent[] {
           {
             id,
             amount: text(attributes.amount),
-            date: nullableText(attributes.date),
+            date:
+              nullableText(attributes.date) ??
+              nullableText(attributes.created_at),
             journalId: nullableText(attributes.transaction_journal_id),
           },
         ]
@@ -139,19 +147,22 @@ export interface PiggyDraft {
   currencyCode: string;
 }
 
-export function validatePiggyDraft(draft: PiggyDraft): {
+export function validatePiggyDraft(
+  draft: PiggyDraft,
+  editing = false,
+): {
   ok: boolean;
   errors: Record<string, string>;
 } {
   const errors: Record<string, string> = {};
-  if (!draft.name.trim()) errors.name = "Enter a savings-goal name.";
+  if (!draft.name.trim()) errors.name = "Give the goal a name.";
   else if (draft.name.trim().length > 255)
     errors.name = "Use 255 characters or fewer.";
   if (
     !/^\d+(?:\.\d+)?$/.test(draft.targetAmount) ||
     Number(draft.targetAmount) < 0
   )
-    errors.targetAmount = "Enter a non-negative target amount.";
+    errors.targetAmount = "Enter an amount, or 0 for no target.";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.startDate))
     errors.startDate = "Enter a valid start date.";
   if (draft.targetDate && !/^\d{4}-\d{2}-\d{2}$/.test(draft.targetDate))
@@ -161,14 +172,14 @@ export function validatePiggyDraft(draft: PiggyDraft): {
     draft.targetDate &&
     draft.targetDate <= draft.startDate
   )
-    errors.targetDate = "Target date must be after the start date.";
-  if (!/^\d+$/.test(draft.accountId))
-    errors.accountId = "Choose an asset account.";
+    errors.targetDate = "The target date must be after the start date.";
+  if (!editing && !/^\d+$/.test(draft.accountId))
+    errors.accountId = "Choose where the money is kept.";
   if (
     !/^\d+(?:\.\d+)?$/.test(draft.currentAmount) ||
     Number(draft.currentAmount) < 0
   )
-    errors.currentAmount = "Enter a non-negative reserved amount.";
+    errors.currentAmount = "Enter an amount, or 0.";
   if (!/^[A-Z]{3}$/.test(draft.currencyCode))
     errors.currencyCode = "Choose a currency.";
   if (draft.order && !/^\d+$/.test(draft.order))
@@ -178,30 +189,59 @@ export function validatePiggyDraft(draft: PiggyDraft): {
 
 export function piggyPayload(
   draft: PiggyDraft,
-  existing: readonly PiggyAccount[] = [],
+  /** Leaves the saved money alone: that has its own action. */
+  editing = false,
 ): Record<string, unknown> {
-  const others = existing
-    .filter((account) => account.accountId !== draft.accountId)
-    .map((account) => ({
-      account_id: account.accountId,
-      current_amount: account.currentAmount,
-    }));
   return {
     name: draft.name.trim(),
     target_amount: draft.targetAmount,
     transaction_currency_code: draft.currencyCode.trim(),
     start_date: draft.startDate,
-    ...(draft.targetDate ? { target_date: draft.targetDate } : {}),
+    ...(draft.targetDate || editing
+      ? { target_date: draft.targetDate || null }
+      : {}),
     ...(draft.order ? { order: Number(draft.order) } : {}),
-    ...(draft.notes ? { notes: draft.notes } : {}),
+    ...(draft.notes || editing ? { notes: draft.notes } : {}),
     ...(draft.objectGroupTitle
       ? { object_group_title: draft.objectGroupTitle }
       : {}),
-    accounts: [
-      ...others,
-      { account_id: draft.accountId, current_amount: draft.currentAmount },
-    ],
+    ...(editing
+      ? {}
+      : {
+          accounts: [
+            {
+              account_id: draft.accountId,
+              current_amount: draft.currentAmount || "0",
+            },
+          ],
+        }),
   };
+}
+
+/**
+ * The full account list after moving money in or out of a goal. Firefly
+ * replaces the list, so every other account goes along unchanged.
+ */
+export function moveMoney(
+  goal: Pick<PiggyBankRecord, "accounts" | "decimalPlaces">,
+  accountId: string,
+  change: string,
+): { account_id: string; current_amount: string }[] | null {
+  const own = goal.accounts.find((account) => account.accountId === accountId);
+  const next = addAmounts(
+    [own?.currentAmount || "0", change],
+    goal.decimalPlaces,
+  );
+  if (next.startsWith("-")) return null;
+  return [
+    ...goal.accounts
+      .filter((account) => account.accountId !== accountId)
+      .map((account) => ({
+        account_id: account.accountId,
+        current_amount: account.currentAmount || "0",
+      })),
+    { account_id: accountId, current_amount: next },
+  ];
 }
 
 export async function listPiggyBanks(
@@ -230,4 +270,19 @@ export async function getPiggyEvents(
     query: { limit: 100 },
   });
   return mapPiggyEvents(response.data);
+}
+
+/** Money in an account that no goal has claimed yet. */
+export function freeAmount(
+  balance: string,
+  accountId: string,
+  goals: readonly PiggyBankRecord[],
+  decimalPlaces: number,
+): string {
+  const reserved = goals.flatMap((goal) =>
+    goal.accounts
+      .filter((account) => account.accountId === accountId)
+      .map((account) => negate(account.currentAmount || "0")),
+  );
+  return addAmounts([balance, ...reserved], decimalPlaces);
 }

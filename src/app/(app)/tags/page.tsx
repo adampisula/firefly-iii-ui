@@ -1,81 +1,45 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { getSessionApiContext } from "@/lib/auth/api-context";
+import { Empty, PageHead } from "@/components/kit/page";
+import { SheetButton } from "@/components/kit/sheet-button";
+import { TagForm } from "@/features/classification/forms";
 import { listTags } from "@/features/classification/service";
-import { TagForm } from "@/features/classification/class-forms";
-import { ErrorState, PermissionState } from "@/components/shell/states";
-import { PageHeader } from "@/components/ui/primitives";
+import { openPage } from "@/lib/page-context";
 
-export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Tags" };
 
 export default async function TagsPage() {
-  const context = await getSessionApiContext().catch(() => null);
-  if (!context)
-    return (
-      <div className="page-stack">
-        <section className="panel">
-          <p className="eyebrow">Tags</p>
-          <h1>Connect to manage tags</h1>
-          <Link className="button-link" href="/">
-            Connect account
-          </Link>
-        </section>
-      </div>
-    );
-  if (context.compatibility.status !== "verified")
-    return (
-      <ErrorState level={1} title="Tags are blocked">
-        <p>Reconnect after confirming Firefly III 6.7.9.</p>
-      </ErrorState>
-    );
-  let tags;
-  try {
-    tags = await listTags(context.client);
-  } catch {
-    return (
-      <ErrorState level={1} title="Tags could not be loaded">
-        <p>Check the connection.</p>
-      </ErrorState>
-    );
-  }
+  const { client } = await openPage();
+  const tags = (await listTags(client)).sort((left, right) =>
+    left.tag.localeCompare(right.tag),
+  );
+  const add = (
+    <SheetButton label="Add tag">
+      <TagForm />
+    </SheetButton>
+  );
   return (
-    <div className="page-stack">
-      <PageHeader
-        eyebrow="Tags"
-        title="Tags"
-        lede="Tag names support Unicode and special characters. Individual deletion is supported; mass tag deletion has no verified API."
-        actions={
-          <Link className="text-link" href="/categories">
-            Categories
-          </Link>
-        }
-      />
-      <section className="panel">
-        <h2>Tag list</h2>
+    <div className="k-page">
+      <PageHead title="Tags">{add}</PageHead>
+      <section className="k-card">
         {tags.length === 0 ? (
-          <PermissionState title="No tags">
-            <p>Create one below.</p>
-          </PermissionState>
+          <Empty icon="ticket" title="No tags yet" action={add}>
+            Tags follow a trip, a project or a person across categories.
+          </Empty>
         ) : (
-          <ul className="link-list">
+          <ul className="k-list k-chips">
             {tags.map((tag) => (
               <li key={tag.id}>
                 <Link
-                  className="text-link"
+                  className="k-chip"
                   href={`/tags/${encodeURIComponent(tag.tag)}`}
                 >
                   {tag.tag}
                 </Link>
-                {tag.description ? (
-                  <span className="muted-note"> · {tag.description}</span>
-                ) : null}
               </li>
             ))}
           </ul>
         )}
-      </section>
-      <section className="panel">
-        <h2>Create tag</h2>
-        <TagForm />
       </section>
     </div>
   );

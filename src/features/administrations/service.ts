@@ -53,12 +53,3 @@ export async function listAdministrations(
   });
   return mapAdministrations(r.data);
 }
-export async function getAdministration(
-  client: ApiClient,
-  id: string,
-): Promise<AdministrationRecord | null> {
-  const r = await client.request("user-groups.show", {
-    pathParameters: { userGroup: id },
-  });
-  return mapAdministrations({ data: [asRecord(r.data).data] })[0] ?? null;
-}

@@ -830,7 +830,3 @@ export function toolResultText(value: unknown): string {
   if (text.length <= ASSISTANT_LIMITS.maxToolResultBytes) return text;
   return `${text.slice(0, ASSISTANT_LIMITS.maxToolResultBytes)}\n[truncated]`;
 }
-
-export function toolNames(settings: AssistantSettings): string[] {
-  return availableTools(settings).map((definition) => definition.name);
-}
